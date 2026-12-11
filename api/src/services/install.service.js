@@ -17,6 +17,7 @@ const bcrypt = require('bcryptjs');
 const fs = require('fs');
 const path = require('path');
 const recoveryCodes = require('../utils/recovery-codes');
+const branchCountryCode = require('../utils/branch-country');
 
 /**
  * Install Service
@@ -549,6 +550,11 @@ class InstallService {
   async _createBranch(data, licenseId, userId, now, regularBodyPrint, thermalBodyPrint) {
     const money = this._currencyForCountry(data.register_country, data.register_currency);
     const dateFmt = this._dateFormatForCountry(data.register_country, data.register_dateformat);
+    const countryCode = branchCountryCode({
+      country: data.register_country,
+      country_id: data.register_countryid,
+    });
+    const defaultTimeZone = countryCode === 'CZ' ? 'Europe/Prague' : 'Asia/Calcutta';
     const branchData = {
       theme: DEFAULTS.THEME,
       branch_name: data.register_companyname.trim(),
@@ -569,7 +575,7 @@ class InstallService {
       currency_text: money.currency_text,
       currency_type: money.currency_type,
       currency_value: money.currency_value,
-      time_zone: (data.register_timezone || '').trim() || 'Asia/Calcutta',
+      time_zone: (data.register_timezone || '').trim() || defaultTimeZone,
       register: [],
       cashdenom_fields: [],
       printing_address: (data.register_address || '').trim(),

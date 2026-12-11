@@ -3447,6 +3447,7 @@
   "lang_records_title": "Registrovat",
   "lang_recover_with_an_offline_code": "Obnovení pomocí offline kódu",
   "lang_recovery_account_label": "Účet: {account}",
+  "lang_recovery_still_need_help": "Stále potřebujete pomoc? Zobrazit možnosti obnovení",
   "lang_recovery_back_to_login": "Zpět na přihlášení",
   "lang_recovery_code": "Obnovovací kód",
   "lang_recovery_code_example_hint": "Pouze příklad. Použijte kód z vlastního listu:",

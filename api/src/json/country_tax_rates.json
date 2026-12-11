@@ -19,6 +19,28 @@
     "reviewer": "person who checked it, or null if nobody has yet",
     "provenance": "read-from-source (fetched and read during the change) | reviewed (a person checked it). verified gates USE; reviewer records a PERSON having signed off, and is null until one has."
   },
+  "CZ": {
+    "regime": "vat_credit",
+    "label": "DPH",
+    "rates": [
+      {
+        "category": "standard",
+        "value": 21,
+        "name": "DPH 21 %"
+      },
+      {
+        "category": "reduced",
+        "value": 12,
+        "name": "DPH 12 %"
+      }
+    ],
+    "verified": true,
+    "sourceUrl": "https://financnisprava.gov.cz/cs/dane/danovy-system-cr/popis-systemu",
+    "sourceName": "Finanční správa České republiky",
+    "checkedAt": "2026-12-11",
+    "provenance": "read-from-source",
+    "reviewer": null
+  },
   "GB": {
     "regime": "vat_credit",
     "label": "VAT",
