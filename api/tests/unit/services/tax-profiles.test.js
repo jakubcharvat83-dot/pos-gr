@@ -129,6 +129,16 @@ describe('buildTaxComponents (T2) - dressing, never computing', () => {
   });
 });
 
+describe('install time zone defaults', () => {
+  const svc = new InstallService();
+
+  test('Czech installs default to Prague while explicit and historical defaults remain', () => {
+    expect(svc._timeZoneForCountry('Czech Republic', '', '57')).toBe('Europe/Prague');
+    expect(svc._timeZoneForCountry('Czech Republic', 'UTC', '57')).toBe('UTC');
+    expect(svc._timeZoneForCountry('India', '', '99')).toBe('Asia/Calcutta');
+  });
+});
+
 describe('install currency resolution (the INR hardcode fix)', () => {
   const svc = new InstallService();
 

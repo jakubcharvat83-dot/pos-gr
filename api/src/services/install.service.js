@@ -547,14 +547,17 @@ class InstallService {
     }
   }
 
+  _timeZoneForCountry(countryName, explicitZone, countryId) {
+    const explicit = String(explicitZone || '').trim();
+    if (explicit) return explicit;
+    const code = branchCountryCode({ country: countryName, country_id: countryId });
+    return code === 'CZ' ? 'Europe/Prague' : 'Asia/Calcutta';
+  }
+
   async _createBranch(data, licenseId, userId, now, regularBodyPrint, thermalBodyPrint) {
     const money = this._currencyForCountry(data.register_country, data.register_currency);
     const dateFmt = this._dateFormatForCountry(data.register_country, data.register_dateformat);
-    const countryCode = branchCountryCode({
-      country: data.register_country,
-      country_id: data.register_countryid,
-    });
-    const defaultTimeZone = countryCode === 'CZ' ? 'Europe/Prague' : 'Asia/Calcutta';
+
     const branchData = {
       theme: DEFAULTS.THEME,
       branch_name: data.register_companyname.trim(),
@@ -575,7 +578,11 @@ class InstallService {
       currency_text: money.currency_text,
       currency_type: money.currency_type,
       currency_value: money.currency_value,
-      time_zone: (data.register_timezone || '').trim() || defaultTimeZone,
+      time_zone: this._timeZoneForCountry(
+        data.register_country,
+        data.register_timezone,
+        data.register_countryid
+      ),
       register: [],
       cashdenom_fields: [],
       printing_address: (data.register_address || '').trim(),
