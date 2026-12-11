@@ -13,6 +13,7 @@
 
 const profiles = require('../../../src/services/tax-profiles');
 const InstallService = require('../../../src/services/install.service');
+const receiptDesign = require('../../../src/helpers/receipt-design');
 
 beforeEach(() => profiles.resetForTests());
 
@@ -48,6 +49,18 @@ describe('the registry', () => {
     expect(US.components.mode).toBe('stacked');
     expect(US.display).toBe('exclusive');
     expect(US.registration.onReceipt).toBe(false);
+  });
+});
+
+describe('Czech localisation', () => {
+  test('the Czech tax profile and receipt use DPH and DIČ', () => {
+    const { code, profile } = profiles.profileForBranch({ country: 'Czech Republic' });
+    expect(code).toBe('CZ');
+    expect(profile.label).toBe('DPH');
+    expect(profile.registration.label).toBe('DIČ');
+    expect(receiptDesign.countryCode({ country: 'Czech Republic' })).toBe('CZ');
+    expect(receiptDesign.taxLabel({ country: 'Czech Republic' })).toBe('DPH');
+    expect(receiptDesign.taxRegistrationLabel({ country: 'Czech Republic' })).toBe('DIČ');
   });
 });
 
@@ -120,6 +133,10 @@ describe('install currency resolution (the INR hardcode fix)', () => {
   const svc = new InstallService();
 
   test('the chosen country gets its own money', () => {
+    expect(svc._currencyForCountry('Czech Republic').currency_value[0]).toEqual({
+      currency_text: 'CZK',
+      currency_sign: 'Kč',
+    });
     expect(svc._currencyForCountry('United States').currency_value[0]).toEqual({
       currency_text: 'USD',
       currency_sign: '$',

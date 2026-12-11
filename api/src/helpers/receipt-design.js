@@ -8,6 +8,7 @@
   // Presentation labels mirror json/tax_profiles.json; regression tests keep them aligned.
   const countryLabels = {
     IN: ['GST', 'GSTIN'],
+    CZ: ['DPH', 'DIČ'],
     US: ['Sales Tax', "Seller's Permit"],
     GB: ['VAT', 'VAT No.'],
     CA: ['GST/HST', 'GST/HST No.'],
@@ -28,6 +29,8 @@
   const countryAliases = {
     australia: 'AU',
     canada: 'CA',
+    'czech republic': 'CZ',
+    czechia: 'CZ',
     france: 'FR',
     germany: 'DE',
     india: 'IN',
