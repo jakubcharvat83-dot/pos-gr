@@ -646,6 +646,7 @@
       ]
     },
     "portable": {
+      "unpackDirName": true,
       "artifactName": "${productName}-${version}-windows-x64-portable.${ext}"
     },
     "dmg": {
