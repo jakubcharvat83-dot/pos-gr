@@ -762,7 +762,14 @@ function wrap(text, width) {
  * GSTIN line looks broken, where one without the line simply does not mention
  * tax.
  */
+function isCzechReceipt(sale) {
+  const language = String(sale.receiptLanguage || '').toLowerCase();
+  return language ? /^cs(?:-|$)/.test(language) : sale.currencyCode === 'CZK';
+}
+
 function renderSale(sale, options = {}, renderer) {
+  const cz = isCzechReceipt(sale);
+  const label = (en, cs) => cz ? cs : en;
   /*
    * Whether this printer can be taught a symbol its font lacks.
    *
@@ -805,7 +812,10 @@ function renderSale(sale, options = {}, renderer) {
    */
   const symbol = sale.currency ? String(sale.currency) : '';
   const digits = Number.isInteger(sale.currencyDigits) && sale.currencyDigits >= 0 && sale.currencyDigits <= 4 ? sale.currencyDigits : 2;
-  const money = (n) => symbol + Number(n || 0).toFixed(digits);
+  const money = (n) => {
+    const value = Number(n || 0).toFixed(digits);
+    return cz ? value.replace('.', ',') + (symbol ? ' ' + symbol : '') : symbol + value;
+  };
 
   /*
    * The logo goes above the name, where a letterhead goes.
@@ -840,7 +850,7 @@ function renderSale(sale, options = {}, renderer) {
     if (sale.billNo && sale.date) r.pair(sale.billNo, sale.date);
     else r.line(sale.billNo || sale.date);
   }
-  if (sale.cashier) r.pair('Cashier: ' + sale.cashier, sale.branch || '');
+  if (sale.cashier) r.pair(label('Cashier: ', 'Pokladní: ') + sale.cashier, sale.branch || '');
   /*
    * Where the order came from, when the shop asks for it.
    *
@@ -851,7 +861,7 @@ function renderSale(sale, options = {}, renderer) {
    *
    * Absent prints nothing rather than an empty line.
    */
-  if (sale.source) r.line('From: ' + sale.source);
+  if (sale.source) r.line(label('From: ', 'Zdroj: ') + sale.source);
   // A walk-in sale has no customer, and a blank name line reads as a fault.
   for (const c of sale.customer || []) r.line(c);
 
@@ -893,7 +903,7 @@ function renderSale(sale, options = {}, renderer) {
       qty: it.qty,
       amount: money(it.amount),
     })),
-    { name: 'ITEM', hsn: 'HSN', rate: 'RATE', qty: 'QTY', amount: 'AMOUNT' },
+    { name: label('ITEM', 'POLOŽKA'), hsn: 'HSN', rate: label('RATE', 'CENA'), qty: label('QTY', 'MN.'), amount: label('AMOUNT', 'ČÁSTKA') },
     { afterHeader: (rec) => rec.rule() },
   );
 
@@ -903,12 +913,12 @@ function renderSale(sale, options = {}, renderer) {
    * header beside the table number, which is where a restaurant looks and not
    * where a guest does - a count belongs with the arithmetic it is part of.
    */
-  if (sale.totalQty) r.pairAtColumn('Total Qty', String(sale.totalQty), r.qtyColumn);
-  if (sale.subTotal != null) r.pair('Subtotal', money(sale.subTotal));
+  if (sale.totalQty) r.pairAtColumn(label('Total Qty', 'Množství'), String(sale.totalQty), r.qtyColumn);
+  if (sale.subTotal != null) r.pair(label('Subtotal', 'Mezisoučet'), money(sale.subTotal));
   for (const t of sale.taxes || []) r.pair(t.label, money(t.amount));
-  for (const c of sale.charges || []) r.pair(c.name || 'Charge', money(c.amount));
-  if (sale.discount) r.pair('Discount', '-' + money(sale.discount));
-  if (sale.roundOff) r.pair('Round off', money(sale.roundOff));
+  for (const c of sale.charges || []) r.pair(c.name || label('Charge', 'Poplatek'), money(c.amount));
+  if (sale.discount) r.pair(label('Discount', 'Sleva'), '-' + money(sale.discount));
+  if (sale.roundOff) r.pair(label('Round off', 'Zaokrouhlení'), money(sale.roundOff));
 
   /*
    * The total, twice the height and fenced by rules.
@@ -917,11 +927,11 @@ function renderSale(sale, options = {}, renderer) {
    * receipt that does not have to be searched for.
    */
   r.rule('=');
-  r.size(0, 1).pair('TOTAL', money(sale.total), { bold: true }).size(0, 0);
+  r.size(0, 1).pair(label('TOTAL', 'CELKEM'), money(sale.total), { bold: true }).size(0, 0);
   r.rule('=');
 
   for (const p of sale.payments || []) r.pair(p.label, money(p.amount));
-  if (sale.change != null) r.pair('Change', money(sale.change));
+  if (sale.change != null) r.pair(label('Change', 'K vrácení'), money(sale.change));
 
   /*
    * Rows the shop's own template carried that this code does not know by name.
@@ -935,8 +945,8 @@ function renderSale(sale, options = {}, renderer) {
 
   if (sale.itemCount != null || sale.totalWeight != null) {
     r.rule();
-    if (sale.itemCount != null) r.pair('No. of items', String(sale.itemCount));
-    if (sale.totalWeight != null) r.pair('Total weight', sale.totalWeight);
+    if (sale.itemCount != null) r.pair(label('No. of items', 'Počet položek'), String(sale.itemCount));
+    if (sale.totalWeight != null) r.pair(label('Total weight', 'Celková hmotnost'), sale.totalWeight);
   }
 
   r.feed(1);
@@ -959,7 +969,8 @@ function renderSale(sale, options = {}, renderer) {
       r.centreWrapped(line);
     }
   } else if (sale.showThanks !== false) {
-    r.centre('Thank you, please visit again');
+    if (cz) r.centreWrapped('Děkujeme za návštěvu');
+    else r.centre('Thank you, please visit again');
   }
 
   /* Back to the ROM set. A printer left in the user-defined one would render
@@ -1003,4 +1014,4 @@ function renderSale(sale, options = {}, renderer) {
   return r.build();
 }
 
-module.exports = { Receipt, renderSale, COLUMNS };
+module.exports = { Receipt, renderSale, COLUMNS, isCzechReceipt };

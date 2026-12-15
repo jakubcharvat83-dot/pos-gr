@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { Receipt, renderSale, COLUMNS } = require('./escpos-receipt');
+const { Receipt, renderSale, COLUMNS, isCzechReceipt } = require('./escpos-receipt');
 const { DOTS, pack } = require('./escpos-logo');
 const { hardenPrintWindow } = require('./print-window-guard');
 const { fontsFor, family, cssFor } = require('./receipt-fonts');
@@ -16,6 +16,7 @@ const MAX_ROWS = 48000;
 const FRAME_MARKER_ROWS = 4;
 
 function needsRaster(sale) {
+  if (sale && isCzechReceipt(sale)) return true;
   const { logo, footerImage, ...text } = sale || {};
   return UNICODE.test(JSON.stringify(text));
 }

@@ -519,6 +519,7 @@ PosnicPro.receiptLogo = function (paperWidth) {
             /* The line that introduces the picture, if there is a picture.
                Read from the markup like everything else here. */
             footerImageCaption: textOf($root.find('.footer-image-caption')),
+            receiptLanguage: PosnicPro.i18n && typeof PosnicPro.i18n.code === 'function' ? PosnicPro.i18n.code() : '',
             currency: currencyOf([total, subTotal, change]),
             currencyDigits: digits,
             storeName: textOf($root.find('.print_store_name')),

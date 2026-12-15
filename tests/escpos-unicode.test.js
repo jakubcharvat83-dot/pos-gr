@@ -219,3 +219,22 @@ test('designed receipt can suppress cutting without changing raster data',async(
  const noCut=await renderDesignedReceipt('<p>label</p>','80',render,{cut:false});
  assert.ok(cut.length>noCut.length);assert.deepEqual(cut.subarray(0,noCut.length),noCut);
 });
+
+test('Czech receipt selects raster even for ASCII-only payload and preserves Czech letters', () => {
+  const cz = {receiptLanguage:'cs',currencyCode:'CZK',currency:'CZK',
+    items:[{name:'Tea',qty:'1',amount:71}],total:71,change:29};
+  assert.equal(needsRaster(cz),true);
+  assert.equal(needsRaster({...cz,receiptLanguage:'en'}),false);
+  assert.equal(needsRaster({...cz,receiptLanguage:''}),true);
+  for(const paperWidth of ['58','80']) {
+    const plan = layout(cz,{paperWidth});
+    const dom = new JSDOM(plan.body);
+    try {
+      const t=dom.window.document.body.textContent;
+      assert.match(t,/POLOŽKA/);
+      assert.match(t,/CELKEM71,00 CZK/);
+      assert.match(t,/K vrácení29,00 CZK/);
+      assert.match(t,/Děkujeme za návštěvu/);
+    } finally {dom.window.close();}
+  }
+});

@@ -65,3 +65,20 @@ test('Czech decimal comma, grouped thousands and negative discounts survive ther
         }
     } finally { dom.window.close(); }
 });
+
+test('receipt extraction forwards selected language without guessing it from the currency', () => {
+    const dom = new JSDOM('', {runScripts:'outside-only'});
+    try {
+        const w = dom.window;
+        w.$ = require('jquery')(w);
+        w.PosnicPro = {i18n:{code:()=> 'cs'}};
+        w.eval(source);
+        const html = '<div class="row"><div class="invoice-footer-value">Celkem</div><div class="invoice-footer-value print-total">Kč 71.00</div></div>';
+        const sale = w.PosnicPro.receiptData(html);
+        assert.equal(sale.receiptLanguage,'cs');
+        const raw = renderSale(sale,{paperWidth:'80',symbolGlyphs:false}).toString('ascii');
+        assert.match(raw,/CELKEM\s+71,00 Kc/);
+        w.PosnicPro.i18n.code = ()=> 'en';
+        assert.equal(w.PosnicPro.receiptData(html).receiptLanguage,'en');
+    } finally {dom.window.close();}
+});

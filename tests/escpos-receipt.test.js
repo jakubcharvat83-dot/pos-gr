@@ -214,3 +214,25 @@ test('Czech names retain every base letter on ASCII-only thermal printers', () =
     }
   }
 });
+
+test('Czech receipt prints Czech labels and comma-decimal amounts on both rolls', () => {
+  const sale = { receiptLanguage: 'cs', currency: 'Kč', cashier: 'Jakub',
+    items: [{name:'Čaj', qty:'1', amount:71.49}], subTotal:59.08,
+    taxes:[{label:'DPH 21%',amount:12.41}], roundOff:-0.49, total:71,
+    payments:[{label:'Hotovost',amount:100}], change:29 };
+  for (const paperWidth of ['58','80']) {
+    const {lines} = decode(renderSale(sale, {paperWidth,symbolGlyphs:false}));
+    const body = lines.join('\n');
+    assert.match(body,/POLOZKA/);
+    assert.match(body,/Mezisoucet\s+59,08 Kc/);
+    assert.match(body,/DPH 21%\s+12,41 Kc/);
+    assert.match(body,/Zaokrouhleni\s+-0,49 Kc/);
+    assert.match(body,/CELKEM\s+71,00 Kc/);
+    assert.match(body,/K vraceni\s+29,00 Kc/);
+    assert.match(body,/Dekujeme za navstevu/);
+    assert.doesNotMatch(body,/TOTAL|Subtotal|Round off|Thank you/);
+    for(const line of lines) assert.ok(line.length<=COLUMNS[paperWidth]);
+  }
+  const en = decode(renderSale({...sale,receiptLanguage:'en'}, {paperWidth:'80'})).lines.join('\n');
+  assert.match(en,/TOTAL\s+Kc71\.00/);
+});
