@@ -228,3 +228,34 @@ test('desktop preparation observes grace, includes older-invoice refunds and rej
     else process.env.POSNIC_DESKTOP = priorDesktop;
   }
 });
+
+test('cash movement server rejects malformed amounts and overdraw, preserving fractional balance', async () => {
+  const f = await fixture();
+  const move = (values) => f.repository.registerInOutDetail({
+    cash_register_id: f.sessionId, lock_device_id: 'till-a', ...values,
+  });
+  for (const invalid of ['-1', '1x', '1.001', 'Infinity', 'NaN', true, {}]) {
+    assert.equal((await move({in_amount: invalid})).status, false);
+  }
+  assert.equal((await move({in_amount: '0.50'})).status, true);
+  assert.equal((await move({out_amount: '100.51'})).status, false);
+  assert.equal((await move({out_amount: '100.50', lock_device_id: 'wrong-till'})).status, false);
+  assert.equal((await move({out_amount: '100.50'})).status, true);
+  assert.equal((await move({out_amount: '0.01'})).status, false);
+  const doc = await db.collection('cashregister').findOne({_id: new ObjectId(f.sessionId)});
+  assert.equal(doc.cashInOutDetail.length, 2);
+  assert.equal(f.repository._expectedCashAtClose(doc), 0);
+});
+
+test('two simultaneous withdrawals cannot spend the same available cash', async () => {
+  const f = await fixture();
+  const data = {cash_register_id: f.sessionId, lock_device_id: 'till-a', out_amount: '75'};
+  const results = await Promise.all([
+    f.repository.registerInOutDetail(data), f.repository.registerInOutDetail(data),
+  ]);
+  assert.equal(results.filter(r => r.status === true).length, 1);
+  assert.equal(results.filter(r => r.status === false).length, 1);
+  const doc = await db.collection('cashregister').findOne({_id: new ObjectId(f.sessionId)});
+  assert.equal(doc.cashInOutDetail.length, 1);
+  assert.equal(f.repository._expectedCashAtClose(doc), 25);
+});

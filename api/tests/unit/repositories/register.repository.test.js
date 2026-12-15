@@ -432,6 +432,7 @@ describe('RegisterRepository', () => {
   describe('registerInOutDetail', () => {
     test('pushes cash detail', async () => {
       modelMock.getCollection = jest.fn().mockResolvedValue(col);
+      col.findOne.mockResolvedValue({ opening_float: 100, register_sales: [], cashInOutDetail: [] });
       const r = await repo.registerInOutDetail({
         cash_register_id: FAKE_ID,
         in_amount: '50',

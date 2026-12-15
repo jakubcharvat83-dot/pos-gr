@@ -761,9 +761,27 @@ class RegisterRepository {
     try {
       const collection = await this.model.getCollection('cashregister');
 
+      // The register journal and its close calculation use hundredths.
+      // Reject malformed, negative or sub-cent inputs rather than silently
+      // truncating them, even when a caller bypasses the HTTP middleware.
+      const amountMinor = (value) => {
+        if (value === undefined || value === null || value === '') return 0;
+        if (typeof value !== 'string' && typeof value !== 'number') return NaN;
+        const text = String(value).trim();
+        if (!/^\d+(?:\.\d{1,2})?$/.test(text)) return NaN;
+        const minor = Math.round(Number(text) * 100);
+        return Number.isSafeInteger(minor) ? minor : NaN;
+      };
+      const inMinor = amountMinor(data.in_amount);
+      const outMinor = amountMinor(data.out_amount);
+      if (!Number.isSafeInteger(inMinor) || !Number.isSafeInteger(outMinor) ||
+          (inMinor === 0 && outMinor === 0)) {
+        return { status: false, statusCode: 400, data: '', message: 'Enter a valid positive cash movement amount.' };
+      }
+
       const cashInOutCollectionData = {
-        cashin_amount: parseFloat(data.in_amount) || 0.0,
-        cashout_amount: parseFloat(data.out_amount) || 0.0,
+        cashin_amount: inMinor / 100,
+        cashout_amount: outMinor / 100,
         cashin_description: (data.in_description || '').trim(),
         cashout_description: (data.out_description || '').trim(),
       };
@@ -783,13 +801,32 @@ class RegisterRepository {
         filter.license = new ObjectId(this.model.licenseId || BaseModel.license);
       }
 
-      const result = await collection.updateOne(filter, {
-        $push: {
-          cashInOutDetail: cashInOutCollectionData,
-        },
-      });
+      const update = { $push: { cashInOutDetail: cashInOutCollectionData } };
+      let result;
+      if (outMinor === 0) {
+        result = await collection.updateOne(filter, update);
+      } else {
+        // Compare-and-set the fields used by the existing close calculation.
+        // Another withdrawal, sale, refund or float edit invalidates the
+        // snapshot, so a concurrent request cannot spend the same balance.
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const session = await collection.findOne(filter);
+          if (!session) break;
+          const available = Math.round(this._expectedCashAtClose(session) * 100);
+          if (!Number.isSafeInteger(available) || !Number.isSafeInteger(available + inMinor) ||
+              outMinor > available + inMinor) {
+            return { status: false, statusCode: 409, data: '', message: 'The cash till does not have enough funds.' };
+          }
+          const snapshot = { ...filter };
+          for (const key of ['opening_float', 'register_sales', 'cashInOutDetail']) {
+            snapshot[key] = session[key] === undefined ? { $exists: false } : { $eq: session[key] };
+          }
+          result = await collection.updateOne(snapshot, update);
+          if (result.matchedCount) break;
+        }
+      }
 
-      if (!result.matchedCount) {
+      if (!result?.matchedCount) {
         return {
           status: false,
           statusCode: 409,
