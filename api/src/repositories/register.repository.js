@@ -1196,34 +1196,47 @@ class RegisterRepository {
       const collection = await this.model.getCollection('cashregister');
       const registerRowId = new ObjectId(data.register_row_Id);
 
-      // Check if payment type already exists in countedAmount array
-      const existingRecord = await collection.findOne({
+      const branchId = this.model.branchId || BaseModel.currentBranch;
+      const licenseId = this.model.licenseId || BaseModel.license;
+      const user = this.model.user;
+      const userId = user?._id || BaseModel.loggedUser;
+      const amount = Number(data.countedAmount);
+      const paymentType = data.payment_Type;
+      if (!branchId || !licenseId || !userId || !ObjectId.isValid(branchId) ||
+          !ObjectId.isValid(licenseId) || !ObjectId.isValid(userId) ||
+          !['string', 'number'].includes(typeof data.countedAmount) ||
+          String(data.countedAmount).trim() === '' ||
+          !Number.isFinite(amount) || amount < 0 ||
+          typeof paymentType !== 'string' || !paymentType.trim()) {
+        return { status: false, statusCode: 400, message: ERROR_MESSAGES.NOT_VALID_INPUT };
+      }
+      const manager = ['manager', 'admin', 'super_admin'].includes(
+        String(user?.usertype || user?.role || '').toLowerCase()
+      );
+      const filter = {
         _id: registerRowId,
-        'countedAmount.paymenttype': data.payment_Type,
-      });
-
-      if (existingRecord) {
-        // Update existing payment type
-        await collection.updateOne(
-          {
-            _id: registerRowId,
-            'countedAmount.paymenttype': data.payment_Type,
-          },
-          { $set: { 'countedAmount.$.value': parseFloat(data.countedAmount) } }
+        branch_id: new ObjectId(branchId),
+        license: new ObjectId(licenseId),
+        register_status: REGISTER_STATUS.OPENED,
+        ...(manager ? {} : {
+          current_user_id: new ObjectId(userId),
+          lock_device_id: String(data.lock_device_id || 'unknown'),
+        }),
+      };
+      // Atomic update or insert, with a second update if another count was
+      // inserted between the two attempts. Every write checks the open lock.
+      const existing = { ...filter, 'countedAmount.paymenttype': paymentType };
+      const update = { $set: { 'countedAmount.$.value': amount } };
+      let result = await collection.updateOne(existing, update);
+      if (!result.matchedCount) {
+        result = await collection.updateOne(
+          { ...filter, 'countedAmount.paymenttype': { $ne: paymentType } },
+          { $push: { countedAmount: { paymenttype: paymentType, value: amount } } }
         );
-      } else {
-        // Add new payment type to countedAmount array
-        await collection.updateOne(
-          { _id: registerRowId },
-          {
-            $push: {
-              countedAmount: {
-                paymenttype: data.payment_Type,
-                value: parseFloat(data.countedAmount),
-              },
-            },
-          }
-        );
+        if (!result.matchedCount) result = await collection.updateOne(existing, update);
+      }
+      if (!result.matchedCount) {
+        return { status: false, statusCode: 409, message: ERROR_MESSAGES.REGISTER_SESSION_LOCKED };
       }
 
       return {

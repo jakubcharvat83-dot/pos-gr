@@ -292,3 +292,36 @@ test('close refuses a stale snapshot after a concurrent cash movement and can be
   assert.equal(closed.status, true);
   assert.equal(closed.data.closing_expected, 125);
 });
+
+test('counted cash cannot be changed after close or by another device', async () => {
+  const f = await fixture();
+  const count = (value, extra = {}) => f.repository.registerCountedAmount({
+    register_row_Id: f.sessionId, payment_Type: 'cash', countedAmount: value,
+    lock_device_id: 'till-a', ...extra,
+  });
+  assert.equal((await count('90', {lock_device_id:'wrong-till'})).status, false);
+  assert.equal((await count('100.00')).status, true);
+  assert.equal((await count('99.50')).status, true);
+  const closed = await f.repository.registercloseUpdate({
+    cash_register_id:f.sessionId, lock_device_id:'till-a',
+  });
+  assert.equal(closed.data.closing_counted,99.5);
+  assert.equal((await count('500')).status,false);
+  const doc = await db.collection('cashregister').findOne({_id:new ObjectId(f.sessionId)});
+  assert.equal(doc.countedAmount.length,1);
+  assert.equal(doc.countedAmount[0].value,99.5);
+  assert.equal(doc.closing_counted,99.5);
+});
+
+test('parallel initial cash counts do not create duplicate payment entries', async () => {
+  const f = await fixture();
+  const args = {register_row_Id:f.sessionId,payment_Type:'cash',lock_device_id:'till-a'};
+  const results = await Promise.all([
+    f.repository.registerCountedAmount({...args,countedAmount:90}),
+    f.repository.registerCountedAmount({...args,countedAmount:95}),
+  ]);
+  assert.ok(results.some(r=>r.status));
+  const doc = await db.collection('cashregister').findOne({_id:new ObjectId(f.sessionId)});
+  assert.equal(doc.countedAmount.length,1);
+  assert.ok([90,95].includes(doc.countedAmount[0].value));
+});
