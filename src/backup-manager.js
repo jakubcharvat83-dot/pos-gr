@@ -523,6 +523,7 @@ class BackupManager {
         !c || typeof c.name !== 'string' || !c.name || /[\\/\0]/.test(c.name) || c.name === '..')) {
         throw new Error('Invalid backup collection manifest');
       }
+      const validatedCollections = [];
       for (const c of manifest.collections) {
         const file = path.join(backupFolder, `${c.name}.json.gz`);
         if (fs.existsSync(file) && !this._isInside(backupFolder, file)) throw new Error('Backup file escapes selected folder');
@@ -537,6 +538,7 @@ class BackupManager {
             (typeof c.documents === 'number' && docs.length !== c.documents)) {
           throw new Error('Invalid backup documents: ' + c.name);
         }
+        validatedCollections.push({ name: c.name, docs });
       }
       const backupSize = this._getFolderSize(backupFolder);
       console.log(`[BackupManager] Restoring backup from ${manifest.timestamp} (${(backupSize / 1024 / 1024).toFixed(2)} MB)`);
@@ -548,116 +550,34 @@ class BackupManager {
         console.warn('[BackupManager] ⚠️  Legacy v1 backup detected - will attempt ID type repair during restore');
       }
       
-      const { MongoClient } = require('mongodb');
-      const client = new MongoClient(this.getMongoUri());
-      await client.connect();
-      
-      try {
-        const db = client.db(this.dbName);
-        const restored = [];
-        
-        for (const collInfo of manifest.collections) {
-          if (collInfo.error) {
-            console.log(`[BackupManager]   ⊘ Skipping ${collInfo.name} (had error in backup)`);
-            continue;
-          }
-          
-          const filePath = path.join(backupFolder, `${collInfo.name}.json.gz`);
-          if (!fs.existsSync(filePath)) {
-            console.log(`[BackupManager]   ⊘ ${collInfo.name}: file missing, skipping`);
-            continue;
-          }
-          
-          try {
-            // Read and decompress
-            const compressed = fs.readFileSync(filePath);
-            const json = zlib.gunzipSync(compressed).toString('utf8');
-            
-            // Always use EJSON to parse - it handles both:
-            //   - New EJSON backups ({"$oid": "...", "$date": "..."}): direct parse
-            //   - Legacy string backups (plain hex strings, ISO dates): parse + repair
-            const { EJSON } = require('bson');
-            let docs = EJSON.parse(json, { relaxed: false });
-            
-            // For legacy v1 backups where ObjectIds were stored as plain strings
-            // and dates as ISO strings, repair them to proper BSON types.
-            // This ensures exact type preservation: ObjectId stays ObjectId, Date stays Date.
-            if (isLegacyBackup && Array.isArray(docs)) {
-              docs = docs.map(d => BackupManager._repairLegacyDoc(d));
-            }
-            
-            const collection = db.collection(collInfo.name);
-            
-            // Drop existing if requested
-            if (options.dropExisting) {
-              try {
-                await collection.drop();
-              } catch (dropErr) {
-                if (dropErr.code !== 26 && dropErr.codeName !== 'NamespaceNotFound') throw dropErr;
-              }
-            }
-            
-            // Insert documents
-            if (docs.length > 0) {
-              // Insert in batches to avoid memory issues
-              const batchSize = 500;
-              for (let i = 0; i < docs.length; i += batchSize) {
-                const batch = docs.slice(i, i + batchSize);
-                await collection.insertMany(batch, { ordered: false });
-              }
-            }
-            
-            restored.push({
-              name: collInfo.name,
-              documents: docs.length
-            });
-            
-            console.log(`[BackupManager]   ✓ ${collInfo.name}: ${docs.length} docs restored`);
-          } catch (err) {
-            console.error(`[BackupManager]   ✗ Failed to restore ${collInfo.name}:`, err.message);
-            restored.push({
-              name: collInfo.name,
-              error: err.message
-            });
-          }
-        }
-        
-        const durationMs = Date.now() - startTime;
-        const totalDocuments = restored.reduce((sum, r) => sum + (r.documents || 0), 0);
-        const failures = restored.filter(r => r.error);
-        
-        this.appendHistory({
-          timestamp: new Date().toISOString(),
-          status: failures.length ? 'failed' : 'restored',
-          ...(failures.length ? { error: 'Restore incomplete: ' + failures.map(r => r.name).join(', ') } : {}),
-          source: backupFolder,
-          collections: restored.length,
-          totalDocuments: totalDocuments,
-          size: backupSize,
-          durationMs: durationMs,
-          dropExisting: !!options.dropExisting
-        });
-        
-        console.log(`[BackupManager] Restore complete: ${restored.length} collections, ${totalDocuments} docs, ${(backupSize / 1024 / 1024).toFixed(2)} MB, ${(durationMs / 1000).toFixed(1)}s`);
-        
-        return { 
-          success: failures.length === 0,
-          ...(failures.length ? { error: 'Restore incomplete; some collections failed. Keep the backup and review before using this shop.' } : {}),
-          restored, 
-          manifest,
-          size: backupSize,
-          durationMs: durationMs,
-          totalDocuments: totalDocuments
-        };
-      } finally {
-        await client.close();
-      }
+      const collections = validatedCollections.map(c => ({ name: c.name,
+        docs: isLegacyBackup ? c.docs.map(d => BackupManager._repairLegacyDoc(d)) : c.docs }));
+      // Queue immutable input only. Never replace a database while the till's
+      // API/background writers are running. Startup performs the actual restore.
+      new (require('./restore-recovery'))(this.userDataPath, this.dbName)
+        .stage(collections, options.dropExisting);
+      return { success: true, pendingRestart: true, size: backupSize };
+
     } catch (err) {
       console.error('[BackupManager] Restore failed:', err.message);
       return { success: false, error: err.message };
     } finally {
       this.isRunning = false;
     }
+  }
+
+  async recoverPendingRestore() {
+    const recovery = new (require('./restore-recovery'))(this.userDataPath, this.dbName);
+    if (!fs.existsSync(recovery.pending) && !fs.existsSync(recovery.journal)) return;
+    const { MongoClient } = require('mongodb');
+    const client = new MongoClient(this.getMongoUri());
+    try {
+      await client.connect();
+      const result = await recovery.run(client.db(this.dbName));
+      this.appendHistory({ timestamp: new Date().toISOString(),
+        status: result.restored ? 'restored' : 'recovered', ...result });
+      return result;
+    } finally { await client.close(); }
   }
 
   /**

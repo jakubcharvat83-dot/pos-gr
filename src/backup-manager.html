@@ -1098,10 +1098,7 @@
                 const result = await api.restoreBackup(currentRestorePath, { dropExisting });
                 
                 if (result.success) {
-                    const restoredCount = (result.restored || []).filter(r => !r.error).length;
-                    const sizeMB = (result.size / 1024 / 1024).toFixed(2);
-                    const durationSec = (result.durationMs / 1000).toFixed(1);
-                    showToast(`✅ Restored ${restoredCount} collections, ${result.totalDocuments} docs (${sizeMB} MB, ${durationSec}s)! App will restart in 2 seconds...`, 'success', 10000);
+                    showToast('Backup checked. Restarting to restore safely before the shop opens...', 'info', 10000);
                     document.getElementById('restoreModal').classList.remove('show');
                 } else {
                     showToast(`Restore failed: ${result.error}`, 'error', 6000);

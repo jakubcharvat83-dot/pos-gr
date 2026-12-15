@@ -13,6 +13,7 @@ test('connected desktop can back up but cannot restore into an active sync conne
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     backupWindow: { isDestroyed: () => false, webContents: contents },
     mainWindow: null,
+    mongoDBManager: { mongoProcess: {}, usingExternal: false },
     fs: { existsSync: () => connected },
     CLOUD_CONFIG_FILE: '/test/cloud.json',
     getBackupManager: () => ({

@@ -4086,22 +4086,19 @@ ipcMain.handle('backup:restore', async (event, folderPath, options) => {
     if (fs.existsSync(CLOUD_CONFIG_FILE)) {
       return { success: false, error: 'Disconnect this device from Cloud before restoring a local backup. Restoring while connected could overwrite newer cloud data.' };
     }
+    if (!mongoDBManager?.mongoProcess || mongoDBManager.usingExternal) {
+      return { success: false, error: 'Safe restore requires this application’s own local database.' };
+    }
     const result = await getBackupManager().restoreBackup(folderPath, options || {});
 
-    // After successful restore: full app restart for a clean state.
-    // Why a full restart? Because the live app has cached state at multiple layers:
-    //   • web: JWT token in localStorage, in-memory React/JS state
-    //   • API server: Mongoose connection pool, query caches, schema validators
-    //   • Auth: JWT tokens signed pre-restore that reference old user IDs
-    // Clearing only browser storage is not enough; the API server keeps stale
-    // mongoose models/connections that cause 401s and crashes.
-    // A clean restart guarantees everything reloads with the restored data.
-    if (result.success) {
+    // Restart gracefully before changing data, so no live API/background writer
+    // can race the rollback snapshot or the replacement at the next startup.
+    if (result.success && result.pendingRestart) {
       // Schedule restart AFTER returning the success response to the renderer,
       // so the UI can show the success toast first.
       setTimeout(() => {
         try {
-          console.log('🔄 Restore complete - restarting app for clean state...');
+          console.log('🔄 Restore staged - restarting before database replacement...');
 
           // Clear all storage caches just to be safe
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -4110,8 +4107,8 @@ ipcMain.handle('backup:restore', async (event, folderPath, options) => {
             }).catch(() => { });
           }
 
-          app.relaunch();
-          app.exit(0);
+          relaunchAfterQuit = true;
+          app.quit();
         } catch (e) {
           console.error('Failed to restart app:', e.message);
         }
@@ -4779,6 +4776,23 @@ app.whenReady().then(async () => {
       return;
     }
     console.log(` Using system MongoDB on ${process.env.POSNIC_MONGO_PORT}\n`);
+  }
+
+  // Recover before API, sync, print polling or any other database writer starts.
+  try {
+    const pendingRestore = path.join(app.getPath('userData'), 'restore-pending.json');
+    const restoreJournal = path.join(app.getPath('userData'), 'restore-journal.json');
+    if (fs.existsSync(pendingRestore) || fs.existsSync(restoreJournal)) {
+      if (!mongoDBManager?.mongoProcess || mongoDBManager.usingExternal || fs.existsSync(CLOUD_CONFIG_FILE))
+        throw new Error('Restore requires an isolated local database disconnected from Cloud.');
+    }
+    await getBackupManager().recoverPendingRestore();
+  } catch (error) {
+    console.error('[Restore] Startup blocked:', error.message);
+    dialog.showErrorBox('Restore recovery required',
+      'The database is not ready. Keep this profile and its restore files intact. ' + error.message);
+    app.quit();
+    return;
   }
 
   // Initialize hardware manager
