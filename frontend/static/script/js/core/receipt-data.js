@@ -43,11 +43,23 @@
      * shop's currency setting, and the thousands separator has to go before
      * parseFloat sees it or 1,234.50 becomes 1.
      */
-    function amountOf($el) {
-        var t = textOf($el);
+    function amountText(t) {
+        t = clean(t);
         if (!t) return null;
+        // CZK accepts the native comma and spaced thousands as well as the
+        // existing jQuery number format (comma thousands, decimal point).
+        if (/(?:Kč|CZK)/i.test(t)) {
+            t = t.replace(/(\d)\s+(?=\d)/g, '$1');
+            if (/,\d{1,2}(?:\s*(?:Kč|CZK))?$/i.test(t)) {
+                t = t.replace(/\./g, '').replace(',', '.');
+            }
+        }
         var m = t.replace(/,/g, '').match(/-?\d+(\.\d+)?/);
         return m ? parseFloat(m[0]) : null;
+    }
+
+    function amountOf($el) {
+        return amountText(textOf($el));
     }
 
     /*
@@ -161,8 +173,7 @@
 
     function num(pair) {
         if (!pair) return null;
-        var m = String(pair.value).replace(/,/g, '').match(/-?\d+(\.\d+)?/);
-        return m ? parseFloat(m[0]) : null;
+        return amountText(pair.value);
     }
 
 /*
@@ -395,6 +406,8 @@ PosnicPro.receiptLogo = function (paperWidth) {
         for (var i = 0; i < candidates.length; i++) {
             if (!candidates[i]) continue;
             var raw = clean(candidates[i].value);
+            var cz = raw.match(/(?:Kč|CZK)\s*$/i);
+            if (cz) return cz[0].trim();
             var at = raw.search(/\d/);
             if (at < 1) continue;
             /* Whatever sits in front of the number that is not a minus. */
@@ -524,7 +537,7 @@ PosnicPro.receiptLogo = function (paperWidth) {
 
             subTotal: num(subTotal),
             taxes: taxes.map(function (p) { return { label: p.label, amount: num(p) }; }),
-            discount: num(discount),
+            discount: discount ? Math.abs(num(discount)) : null,
             roundOff: num(roundOff),
             total: num(total),
             change: num(change),

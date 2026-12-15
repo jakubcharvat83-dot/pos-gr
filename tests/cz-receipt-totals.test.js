@@ -36,3 +36,32 @@ test('Czech receipt extracts the total, DPH and signed cash rounding from locali
         assert.doesNotMatch(raw, /DIC: DIC:/);
     } finally { dom.window.close(); }
 });
+
+test('Czech decimal comma, grouped thousands and negative discounts survive thermal extraction', () => {
+    const dom = new JSDOM('', {runScripts:'outside-only'});
+    try {
+        const win = dom.window;
+        win.$ = require('jquery')(win);
+        win.PosnicPro = {};
+        win.eval(source);
+        const row = (label, value, cls = '') => '<div class="row"><div class="invoice-footer-value">' + label + '</div><div class="invoice-footer-value ' + cls + '">' + value + '</div></div>';
+        for (const [subtotal, discount, tax, total] of [
+            ['Kč 1 234,50', 'Kč -10,00', 'Kč 257,15', '1 481,65 Kč'],
+            ['Kč 1,234.50', 'Kč -10.00', 'Kč 257.15', 'Kč 1,481.65'],
+        ]) {
+            const html = '<div class="receipt-row-item-holder"><span class="invoice-content-heading">Čaj</span><span class="item-qty">1</span><span class="item-total">' + subtotal + '</span></div>' +
+                row('Dílčí součet', subtotal, 'print-subtotal') + row('Sleva', discount, 'view_sales_discount') +
+                row('DPH 21%', tax) + row('Celkem', total, 'print-total');
+            const sale = win.PosnicPro.receiptData(html);
+            assert.equal(sale.items[0].amount, 1234.50);
+            assert.equal(sale.subTotal, 1234.50);
+            assert.equal(sale.discount, 10);
+            assert.equal(sale.taxes[0].amount, 257.15);
+            assert.equal(sale.total, 1481.65);
+            assert.equal(sale.currency, 'Kč');
+            const raw = renderSale(sale, {paperWidth:'80',symbolGlyphs:false}).toString('ascii');
+            assert.match(raw, /Discount\s+-Kc10\.00/);
+            assert.match(raw, /TOTAL\s+Kc1481\.65/);
+        }
+    } finally { dom.window.close(); }
+});
