@@ -334,7 +334,7 @@ const processSale = async (
         data.register_id,
         context.userId,
         context.deviceId,
-        ...(preview || preparePaidEdit ? [{ acquire: false }] : [])
+        { acquire: !(preview || preparePaidEdit), branchId, licenseId }
       );
       if (!registerSession.status) {
         return {

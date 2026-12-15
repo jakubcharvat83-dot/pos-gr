@@ -14,15 +14,23 @@ class RegisterRepository {
     this.model = model || new RegisterModel();
   }
 
-  async validateSessionOwner(registerId, userId, deviceId, { acquire = true } = {}) {
+  async validateSessionOwner(registerId, userId, deviceId, { acquire = true, branchId, licenseId } = {}) {
     if (!registerId || !ObjectId.isValid(registerId)) {
       return { status: false, message: ERROR_MESSAGES.INVALID_REGISTER_ID };
     }
+    const branch = branchId || this.model.branchId || BaseModel.currentBranch;
+    const license = licenseId || this.model.licenseId || BaseModel.license;
+    if (!branch || !license || !ObjectId.isValid(branch) || !ObjectId.isValid(license)) {
+      return { status: false, message: ERROR_MESSAGES.NOT_VALID_INPUT };
+    }
     const collection = await this.model.getCollection('cashregister');
-    const document = await collection.findOne({
+    const filter = {
       _id: new ObjectId(registerId),
+      branch_id: new ObjectId(branch),
+      license: new ObjectId(license),
       register_status: REGISTER_STATUS.OPENED,
-    });
+    };
+    const document = await collection.findOne(filter);
     if (!document) return { status: false, message: ERROR_MESSAGES.REGISTER_NOT_OPENED };
 
     const ownerId = document.current_user_id ? String(document.current_user_id) : '';
@@ -43,10 +51,11 @@ class RegisterRepository {
     }
 
     if (!document.lock_device_id && acquire) {
-      await collection.updateOne(
+      const acquired = await collection.updateOne(
         {
-          _id: document._id,
-          register_status: REGISTER_STATUS.OPENED,
+          ...filter,
+          current_user_id: document.current_user_id === undefined
+            ? { $exists: false } : { $eq: document.current_user_id },
           lock_device_id: { $exists: false },
         },
         {
@@ -57,6 +66,9 @@ class RegisterRepository {
           },
         }
       );
+      if (!acquired.matchedCount) {
+        return { status: false, message: ERROR_MESSAGES.REGISTER_SESSION_LOCKED };
+      }
     }
     return { status: true, data: document };
   }

@@ -88,3 +88,24 @@ test('CZ line vectors cover inclusive/exclusive, amount/percent discounts and no
   const legacy = computeLineTax({ itemAmount: 0.03, sellingPrice: 0.03, itemQuantity: 1, itemTax: 21, taxType: 'inclusive' });
   assert.notEqual(legacy.tax, legacy.taxForItem);
 });
+
+test('checkout refuses a register from another branch before writing sale or stock', async () => {
+  const foreign = new ObjectId(), item = new ObjectId();
+  await db.collection('cashregister').insertOne({
+    _id: foreign, license: new ObjectId(context.licenseId), branch_id: new ObjectId(),
+    register_status: 'Opened', current_user_id: context.userId, lock_device_id: context.deviceId,
+  });
+  await db.collection('items').insertOne({
+    _id:item, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    name:'Scoped item', unit:'Pc', selling_price:121, company_price:0, available_quantity:10,
+    track_inventory:true, negative_stock:false, item_status:'active', status:1, tax:21, tax_type:'inclusive',
+  });
+  const result = await sales.processSale({
+    date:new Date(), register_id:String(foreign), payment_mode:'Cash', multi_payment:{Cash:121},
+    customer_name:'Walk-In-Customer', items:[{item_id:String(item),item_quantity:'1',item_price_total:'121',sale_inline_item_price:'121',tax:21,tax_type:'inclusive'}],
+  }, '', 'Add', context);
+  assert.equal(result.status,false);
+  assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),0);
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,10);
+  assert.equal((await db.collection('cashregister').findOne({_id:foreign})).register_sales,undefined);
+});
