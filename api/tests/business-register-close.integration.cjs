@@ -259,3 +259,36 @@ test('two simultaneous withdrawals cannot spend the same available cash', async 
   assert.equal(doc.cashInOutDetail.length, 1);
   assert.equal(f.repository._expectedCashAtClose(doc), 25);
 });
+
+test('close refuses a stale snapshot after a concurrent cash movement and can be retried', async () => {
+  const f = await fixture();
+  const collection = db.collection('cashregister');
+  const getCollection = f.repository.model.getCollection;
+  let injected = false;
+  f.repository.model.getCollection = async (name) => {
+    const actual = await getCollection(name);
+    if (name !== 'cashregister') return actual;
+    return {
+      findOne: async (...args) => {
+        const snapshot = await actual.findOne(...args);
+        if (!injected && snapshot) {
+          injected = true;
+          await collection.updateOne({_id: new ObjectId(f.sessionId)}, {
+            $push: {cashInOutDetail: {cashin_amount: 25, cashout_amount: 0}},
+          });
+        }
+        return snapshot;
+      },
+      updateOne: (...args) => actual.updateOne(...args),
+    };
+  };
+  const args = {cash_register_id: f.sessionId, lock_device_id: 'till-a'};
+  const refused = await f.repository.registercloseUpdate(args);
+  assert.equal(refused.status, false);
+  assert.equal(refused.statusCode, 409);
+  assert.equal((await collection.findOne({_id: new ObjectId(f.sessionId)})).register_status, 'Opened');
+  f.repository.model.getCollection = getCollection;
+  const closed = await f.repository.registercloseUpdate(args);
+  assert.equal(closed.status, true);
+  assert.equal(closed.data.closing_expected, 125);
+});

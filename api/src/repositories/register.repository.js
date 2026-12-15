@@ -956,43 +956,40 @@ class RegisterRepository {
         licenseToMatch = new ObjectId(licenseToMatch);
       }
 
-      let correctionRevision;
       const registerCollectionData = {
         register_status: REGISTER_STATUS.CLOSED,
         register_closedate: mongoDate,
       };
 
-      // Persist the close numbers so they are immutable: expected cash by the
-      // agreed formula, the counted Cash amount (entered on the register
-      // screen before closing), and the over/short. A blind close (nothing
-      // counted) stores the expectation with counted/over_short null. The
-      // close itself must never fail over this computation.
-      try {
-        const session = await collection.findOne({
-          _id: cashRegisterRowId,
-          branch_id: branchIdToMatch,
-          license: licenseToMatch,
-          register_status: REGISTER_STATUS.OPENED,
-        });
-        if (session) {
-          if (session.payment_correction_locks?.length)
-            return {
-              status: false,
-              message: 'Finish the pending payment correction before closing this register.',
-            };
-          correctionRevision = session.payment_correction_revision;
-          const expected = this._expectedCashAtClose(session);
-          const countedEntry = (session.countedAmount || []).find(
-            (c) => String(c.paymenttype || '').toLowerCase() === 'cash'
-          );
-          const counted = countedEntry ? parseFloat(countedEntry.value) || 0 : null;
-          registerCollectionData.closing_expected = expected;
-          registerCollectionData.closing_counted = counted;
-          registerCollectionData.over_short =
-            counted === null ? null : Math.round((counted - expected) * 100) / 100;
-        }
-      } catch (varianceErr) {
-        console.error('close variance not persisted:', varianceErr.message);
+      // Close only a snapshot whose accounting inputs still match at write time.
+      // A read failure must never publish an incomplete or stale close.
+      const session = await collection.findOne({
+        _id: cashRegisterRowId,
+        branch_id: branchIdToMatch,
+        license: licenseToMatch,
+        register_status: REGISTER_STATUS.OPENED,
+      });
+      if (!session) {
+        return { status: false, statusCode: 409, data: '', message: ERROR_MESSAGES.REGISTER_SESSION_LOCKED };
+      }
+      if (session.payment_correction_locks?.length) {
+        return { status: false, statusCode: 409, message: 'Finish the pending payment correction before closing this register.' };
+      }
+      const expected = this._expectedCashAtClose(session);
+      const countedEntry = (session.countedAmount || []).find(
+        (c) => String(c.paymenttype || '').toLowerCase() === 'cash'
+      );
+      const counted = countedEntry ? parseFloat(countedEntry.value) || 0 : null;
+      if (!Number.isFinite(expected) || (counted !== null && !Number.isFinite(counted))) {
+        return { status: false, statusCode: 409, data: '', message: 'Cannot calculate the register close. Reload and verify amounts.' };
+      }
+      registerCollectionData.closing_expected = expected;
+      registerCollectionData.closing_counted = counted;
+      registerCollectionData.over_short =
+        counted === null ? null : Math.round((counted - expected) * 100) / 100;
+      const snapshot = {};
+      for (const key of ['opening_float', 'register_sales', 'cashInOutDetail', 'countedAmount', 'payment_correction_revision']) {
+        snapshot[key] = session[key] === undefined ? { $exists: false } : { $eq: session[key] };
       }
 
       let currentUserId = this.model.user?._id || BaseModel.loggedUser || null;
@@ -1014,8 +1011,7 @@ class RegisterRepository {
           license: licenseToMatch,
           register_status: REGISTER_STATUS.OPENED,
           'payment_correction_locks.0': { $exists: false },
-          payment_correction_revision:
-            correctionRevision === undefined ? { $exists: false } : correctionRevision,
+          ...snapshot,
           ...(managerOverride
             ? {}
             : {

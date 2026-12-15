@@ -472,6 +472,7 @@ describe('RegisterRepository', () => {
   describe('registercloseUpdate', () => {
     test('closes register', async () => {
       modelMock.getCollection = jest.fn().mockResolvedValue(col);
+      col.findOne.mockResolvedValue({ opening_float: 0, register_sales: [], countedAmount: [] });
       const r = await repo.registercloseUpdate({ cash_register_id: FAKE_ID });
       expect(r.status).toBe(true);
       expect(r.message).toBe(SUCCESS_MESSAGES.REGISTER_CLOSED);
