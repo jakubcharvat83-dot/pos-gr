@@ -40,6 +40,7 @@ async function returned({
   registerMode,
   unitConversion,
   submittedReturnUnit,
+  desktop = false,
 } = {}) {
   const license = new ObjectId(),
     branchId = new ObjectId(),
@@ -97,6 +98,8 @@ async function returned({
       register_status: registerMode === 'closed' ? 'Closed' : 'Opened',
       register_opendate: new Date(Date.now() - 60000),
     });
+  const previousDesktop = process.env.POSNIC_DESKTOP;
+  if (desktop) process.env.POSNIC_DESKTOP = '1';
   const result = await repository.returnSalesOrder(
     {
       ...(registerMode ? { return_register_id: String(registerId) } : {}),
@@ -126,7 +129,9 @@ async function returned({
     },
     { deviceId: registerMode === 'wrong-device' ? 'other-till' : 'refund-till' }
   );
-  assert.equal(result.status, !registerMode || registerMode === 'valid', JSON.stringify(result));
+  if (previousDesktop === undefined) delete process.env.POSNIC_DESKTOP;
+  else process.env.POSNIC_DESKTOP = previousDesktop;
+  assert.equal(result.status, (desktop ? registerMode === 'valid' : !registerMode || registerMode === 'valid'), JSON.stringify(result));
   const stored = await db.collection('sales').findOne({ _id: saleId });
   return {
     result,
@@ -333,4 +338,17 @@ test('returning feet from a mixed pipe bill preserves the full length and restor
   assert.equal((await db.collection('items').findOne({ _id: item })).available_quantity, 10.6096);
   await repository.returnSalesOrder(payload, {});
   assert.equal((await db.collection('items').findOne({ _id: item })).available_quantity, 10.6096);
+});
+
+
+test('desktop refunds require an open attributed session before any refund or stock mutation', async () => {
+  const missing = await returned({ desktop: true });
+  assert.equal(missing.result.statusCode, 409);
+  assert.equal(missing.stored.items_return.length, 0);
+  assert.equal(missing.stored.return_refund_transactions, undefined);
+  assert.equal(missing.stored.items_return_total, 0);
+  assert.equal(missing.item.available_quantity, 10);
+  const valid = await returned({ desktop: true, registerMode: 'valid' });
+  assert.equal(valid.stored.items_return[0].returnArray.cashregister_id, valid.registerId);
+  assert.equal(valid.stored.return_refund_transactions[0].cashregister_id, valid.registerId);
 });

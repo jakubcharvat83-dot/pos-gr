@@ -642,6 +642,7 @@ const processSale = async (
        */
       const gstAmountForFallback = 0;
       const engineLine = computeLineTax({
+        roundingPolicy: require('./tax-profiles').lineRoundingForBranch(context.branchSettings || {}),
         itemAmount,
         sellingPrice,
         itemQuantity,
@@ -893,6 +894,13 @@ const processSale = async (
     let sale_discount_amount = discount_data.reduce((acc, i) => acc + i.discount_amount, 0);
     let sale_tax_amount = tax_data.reduce((acc, i) => acc + i.tax_amount, 0);
     let sale_company_amount = total_company_data.reduce((acc, i) => acc + i.company_amount, 0);
+
+    if (require('./tax-profiles').lineRoundingForBranch(context.branchSettings || {})) {
+      sale_tot_amount = round2(sale_tot_amount);
+      sale_subtotal_amount = round2(sale_subtotal_amount);
+      sale_discount_amount = round2(sale_discount_amount);
+      sale_tax_amount = round2(sale_tax_amount);
+    }
 
     // The legacy frontend also sends aggregate totals
     // (sales_total, sales_sub_total, tax, discount, sales_total_company_price).

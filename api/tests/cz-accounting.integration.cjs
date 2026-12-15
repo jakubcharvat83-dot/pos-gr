@@ -1,0 +1,90 @@
+'use strict';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const mongoose = require('mongoose');
+const { ObjectId } = require('mongodb');
+const { computeLineTax } = require('../src/services/tax-engine');
+const { lineRoundingForBranch } = require('../src/services/tax-profiles');
+const { saleContribution } = require('../src/services/business-metrics');
+const { registerSaleContribution } = require('../src/services/business-register-metrics');
+let mongo, db, sales, context, branch, register;
+before(async () => {
+  mongo = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = mongo.getUri('cz_accounting');
+  await mongoose.connect(process.env.MONGODB_URI);
+  db = mongoose.connection.db;
+  const BaseModel = require('../src/models/base.model');
+  BaseModel.getDb = async () => db;
+  BaseModel.database = db;
+  register = new ObjectId();
+  context = { branchId: String(new ObjectId()), licenseId: String(new ObjectId()),
+    userId: String(new ObjectId()), deviceId: 'cz-till', userName: 'CZ fixture', salesPrefix: 'CZ',
+    stockManagement: true, allowCounterPriceOverride: false, branchSettings: { country: 'Czech Republic', sortname: 'CZ', currency: 'CZK', tax_profile_override: 'CZ' } };
+  branch = { id: context.branchId, license: context.licenseId, currency: 'CZK', currencyDigits: 2, timezone: 'Europe/Prague' };
+  BaseModel.currentBranch = new ObjectId(context.branchId);
+  BaseModel.license = new ObjectId(context.licenseId);
+  BaseModel.loggedUser = new ObjectId(context.userId);
+  await db.collection('branches').insertOne({ _id: new ObjectId(context.branchId), license: new ObjectId(context.licenseId), branch_name: 'CZ fixture', sales_prefix: 'CZ', ...context.branchSettings });
+  await db.collection('cashregister').insertOne({ _id: register, license: new ObjectId(context.licenseId),
+    branch_id: new ObjectId(context.branchId), register_status: 'Opened', current_user_id: context.userId,
+    lock_device_id: 'cz-till', register_opendate: new Date(Date.now() - 60000) });
+  sales = require('../src/services/sale.service');
+});
+after(async () => { await mongoose.disconnect(); await mongo?.stop(); });
+async function sell(lines, roundOff = false) {
+  const items = [];
+  for (const [price, rate] of lines) {
+    const id = new ObjectId();
+    await db.collection('items').insertOne({ _id: id, license: new ObjectId(context.licenseId), branch_id: new ObjectId(context.branchId), name: 'CZ ' + id, unit: 'Pc', selling_price: price, company_price: 0, available_quantity: 10, item_status: 'active', status: 1, tax: rate, tax_type: 'inclusive' });
+    items.push({ item_id: String(id), item_quantity: '1', item_price_total: String(price), sale_inline_item_price: String(price), tax: rate, tax_type: 'inclusive' });
+  }
+  const amount = lines.reduce((s, l) => s + l[0], 0);
+  const total = roundOff ? Math.round(amount) : Math.round(amount * 100) / 100;
+  const result = await sales.processSale({ date: new Date(), register_id: String(register), payment_mode: 'Cash', multi_payment: { Cash: total }, customer_name: 'Walk-In-Customer', items }, '', 'Add', { ...context, roundOff });
+  assert.equal(result.status, true, JSON.stringify(result));
+  return db.collection('sales').findOne({ 'items.item_id': items[0].item_id });
+}
+
+test('CZ receipt and daily/register totals use stored rounded lines; cash rounding does not change VAT', async () => {
+  const first = await sell([[121, 21], [112, 12], [0.03, 21], [0.03, 21]], true);
+  assert.equal(first.tax, 33.02);
+  assert.deepEqual(first.items.map(i => i.tax_amount), [21, 12, 0.01, 0.01]);
+  assert.equal(first.sales_total, 233);
+  assert.equal(first.round_off, -0.06);
+  const second = await sell([[71.49, 21]], true);
+  const third = await sell([[71.5, 12]], true);
+  assert.equal(second.sales_total, 71);
+  assert.equal(second.round_off, -0.49);
+  assert.equal(third.sales_total, 72);
+  assert.equal(third.round_off, 0.5);
+  const documents = [first, second, third];
+  const daily = documents.flatMap(s => saleContribution(s, branch).entries);
+  assert.equal(daily.reduce((s, e) => s + e.billedSalesMinor, 0), 37600);
+  const close = { sessionId: String(register), branchId: branch.id,
+    openedAt: new Date(Date.now() - 60000).toISOString(), closedAt: new Date(Date.now() + 60000).toISOString() };
+  assert.equal(documents.reduce((sum, s) => sum + registerSaleContribution(s, branch, close).billedSalesMinor, 0), 37600);
+  const summary = await sales.getTaxSummaryReportData({ match: { _id: { $in: documents.map(s => s._id) } } });
+  assert.deepEqual(summary.rows.map(r => [r.rate, Math.round(r.tax * 100), Math.round(r.gross * 100), Math.round(r.net * 100)]),
+    [[21, 3343, 19255, 15912], [12, 1966, 18350, 16384]]);
+  assert.equal(Math.round(summary.rows.reduce((s, r) => s + r.tax, 0) * 100), Math.round(documents.reduce((s, d) => s + d.tax, 0) * 100));
+});
+
+test('CZ line vectors cover inclusive/exclusive, amount/percent discounts and non-CZ parity', () => {
+  const policy = lineRoundingForBranch(context.branchSettings);
+  for (const [price, rate, type, extra, total, tax] of [
+    [121, 21, 'inclusive', {}, 121, 21], [112, 12, 'inclusive', {}, 112, 12],
+    [100.05, 21, 'exclusive', {}, 121.06, 21.01],
+    [121, 21, 'inclusive', { discountAmount: 10 }, 108.9, 18.9],
+    [112, 12, 'inclusive', { discountPercentage: 10 }, 100.8, 10.8],
+    [0.03, 21, 'inclusive', {}, 0.03, 0.01],
+  ]) {
+    const r = computeLineTax({ itemAmount: price, sellingPrice: price, itemQuantity: 1,
+      itemTax: rate, taxType: type, roundingPolicy: policy, ...extra });
+    assert.equal(r.total, total); assert.equal(r.tax, tax); assert.equal(r.taxForItem, tax);
+    assert.equal(Math.round((r.subtotal - r.discount + r.tax) * 100), Math.round(total * 100));
+  }
+  assert.equal(lineRoundingForBranch({ tax_profile_override: 'IN' }), undefined);
+  const legacy = computeLineTax({ itemAmount: 0.03, sellingPrice: 0.03, itemQuantity: 1, itemTax: 21, taxType: 'inclusive' });
+  assert.notEqual(legacy.tax, legacy.taxForItem);
+});
