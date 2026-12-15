@@ -98,7 +98,14 @@
             var label = clean($vals.eq(0).text());
             var value = clean($vals.eq(1).text());
             if (!label || !value) return;
-            pairs.push({ label: label.replace(/\s*:\s*$/, ''), value: value });
+            var $value = $vals.eq(1);
+            var kind = $value.hasClass('print-total') ? 'total'
+                : $value.hasClass('print-subtotal') ? 'subtotal'
+                : $value.hasClass('view_sales_discount') ? 'discount'
+                : '';
+            var pair = { label: label.replace(/\s*:\s*$/, ''), value: value };
+            if (kind) Object.defineProperty(pair, 'kind', { value: kind });
+            pairs.push(pair);
         });
         return pairs;
     }
@@ -136,7 +143,12 @@
      * the template still gets it printed, just not in a place this code had to
      * know about in advance.
      */
-    function take(pairs, patterns) {
+    function take(pairs, patterns, kind) {
+        if (kind) {
+            for (var k = 0; k < pairs.length; k++) {
+                if (pairs[k].kind === kind) return pairs.splice(k, 1)[0];
+            }
+        }
         for (var i = 0; i < pairs.length; i++) {
             for (var j = 0; j < patterns.length; j++) {
                 if (patterns[j].test(pairs[i].label)) {
@@ -400,17 +412,17 @@ PosnicPro.receiptLogo = function (paperWidth) {
         var pairs = footerPairs($root);
 
         // The well-known totals, in the order a receipt reads.
-        var total = take(pairs, [/^total$/i, /grand total/i, /^net\b/i]);
-        var subTotal = take(pairs, [/sub\s*total/i]);
-        var discount = take(pairs, [/discount/i]);
-        var roundOff = take(pairs, [/round/i]);
+        var total = take(pairs, [/^total$/i, /grand total/i, /^net\b/i, /^celkem$/i, /^celkový součet$/i], 'total');
+        var subTotal = take(pairs, [/sub\s*total/i, /^dílčí součet$/i, /^mezisoučet$/i], 'subtotal');
+        var discount = take(pairs, [/discount/i, /^sleva$/i, /^výše slevy$/i], 'discount');
+        var roundOff = take(pairs, [/round/i, /^zaokrouhlení$/i]);
         var change = take(pairs, [/change/i]);
 
         // Tax rows are whatever names the shop's tax setup produced: CGST and
         // SGST, IGST, VAT, or a bare percentage. They keep their labels.
         var taxes = [];
         for (var i = pairs.length - 1; i >= 0; i--) {
-            if (/gst|vat|tax|cess|^\d+(\.\d+)?%/i.test(pairs[i].label)) {
+            if (/gst|vat|tax|cess|\bdph\b|^\d+(\.\d+)?%/i.test(pairs[i].label)) {
                 taxes.unshift(pairs.splice(i, 1)[0]);
             }
         }
@@ -500,7 +512,7 @@ PosnicPro.receiptLogo = function (paperWidth) {
             storeAddress: address.join('\n'),
             storePhone: [phone, altPhone].filter(Boolean).join(' / '),
             storeEmail: textOf($root.find('.print_store_email')),
-            gstin: textOf($root.find('.print_store_gst')).replace(/^(?:GST(IN)?|VAT No\.|Tax ID)\s*:?\s*/i, ''),
+            gstin: textOf($root.find('.print_store_gst')).replace(/^(?:GST(IN)?|VAT No\.|Tax ID|DIČ)\s*:?\s*/i, ''),
             taxRegistrationLabel: $root.find('.print_store_gst').first().attr('data-tax-label') || 'GSTIN',
 
             title: textOf($root.find('.print-title')) || textOf($root.find('.print-custom-title')),
