@@ -5300,5 +5300,9 @@
   "lang_customer_saved_with_sale": "New customer will be saved with the sale.",
   "lang_create_customer_with_details": "Create {name} · add details",
   "lang_tender_still_to_pay": "{amount} still to pay",
-  "lang_tender_change_to_return": "{amount} change to give back"
+  "lang_tender_change_to_return": "{amount} change to give back",
+  "lang_register_resume_action": "Resume",
+  "lang_register_open_action": "Open",
+  "lang_register_another_till": "another till",
+  "lang_register_open_by": "Open, {owner}"
 }

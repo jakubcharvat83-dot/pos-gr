@@ -147,7 +147,7 @@ test('login restores only a verified lock and offers selection for a stale one',
 test('Cash Register offers Resume even when the browser still remembers Open', () => {
   let rendered = '';
   const context = {
-    PosnicPro: { registers: {}, local: { get: () => 'Open' } },
+    PosnicPro: { registers: {}, local: { get: () => 'Open' }, i18n: { t: (_, fallback) => fallback } },
     $: (selector) => ({ text: (value) => ({ html: () => value }), html: (value) => {
       if (selector === '#register_overview_body') rendered = value;
     } }),

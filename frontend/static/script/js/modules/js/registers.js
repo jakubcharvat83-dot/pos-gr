@@ -33,30 +33,34 @@ PosnicPro.registers = {
             $('#register_overview_branch').text(
                 PosnicPro.local.get('branchname') ? ' — ' + PosnicPro.local.get('branchname') : '');
             var html = '';
+            var tr = function (key, fallback) {
+                return $('<span>').text(PosnicPro.i18n.t(key, fallback)).html();
+            };
             for (var i = 0; i < rows.length; i++) {
                 var r = rows[i];
                 var status, action = '';
                 if (r.in_use && r.in_use_by_me) {
-                    status = '<span class="badge badge-success"><lang class="lang_open_your_session">Open, your session</lang></span>';
+                    status = '<span class="badge badge-success">' + tr('lang_open_your_session', 'Open, your session') + '</span>';
                     // Resume covers the browser that lost its local session
                     // record; when the session is already live here the
                     // details below the table are the whole story.
                     if (r.resume_required !== false || PosnicPro.local.get('userRegisterStatus') !== 'Open') {
-                        action = '<button type="button" class="btn btn-primary btn-sm register-open-btn" data-idx="' + i + '"><i class="feather icon-unlock"></i> Resume</button>';
+                        action = '<button type="button" class="btn btn-primary btn-sm register-open-btn" data-idx="' + i + '"><i class="feather icon-unlock"></i> ' + tr('lang_register_resume_action', 'Resume') + '</button>';
                     }
                 } else if (r.in_use) {
-                    status = '<span class="badge badge-warning">Open, ' +
-                        $('<span>').text(r.in_use_by || 'another till').html() + '</span>';
+                    var owner = r.in_use_by || PosnicPro.i18n.t('lang_register_another_till', 'another till');
+                    var message = PosnicPro.i18n.t('lang_register_open_by', 'Open, {owner}').replace('{owner}', function () { return owner; });
+                    status = '<span class="badge badge-warning">' + $('<span>').text(message).html() + '</span>';
                 } else {
-                    status = '<span class="badge badge-light"><lang class="lang_closed">Closed</lang></span>';
-                    action = '<button type="button" class="btn btn-primary btn-sm register-open-btn" data-idx="' + i + '"><i class="feather icon-unlock"></i> Open</button>';
+                    status = '<span class="badge badge-light">' + tr('lang_closed', 'Closed') + '</span>';
+                    action = '<button type="button" class="btn btn-primary btn-sm register-open-btn" data-idx="' + i + '"><i class="feather icon-unlock"></i> ' + tr('lang_register_open_action', 'Open') + '</button>';
                 }
                 html += '<tr><td>' + (i + 1) + '</td><td>' +
                     $('<span>').text(r.register_name).html() + '</td><td>' + status +
                     '</td><td class="text-right">' + action + '</td></tr>';
             }
             if (!html) {
-                html = '<tr><td colspan="4" class="text-muted"><lang class="lang_no_registers_configured_for_this_branch_ad">No registers configured for this branch - add them in Settings &gt; Branch.</lang></td></tr>';
+                html = '<tr><td colspan="4" class="text-muted">' + tr('lang_no_registers_configured_for_this_branch_ad', 'No registers configured for this branch - add them in Settings > Branch.') + '</td></tr>';
             }
             $('#register_overview_body').html(html);
         };
@@ -712,7 +716,7 @@ PosnicPro.registers = {
             $('#cash_button_amount').val('');
             $('#cash_button_note').val('');
         });
-        if (outAmount > parseInt($('#expected_cash_amount').html())) {
+        if (Number(outAmount) > Number($('#expected_cash_amount').text())) {
             PosnicPro.alert('error', PosnicPro.i18n.t('lang_the_cash_till_does_not_have_enough_funds', 'The cash till does not have enough funds.'));
             return false;
         } else {
