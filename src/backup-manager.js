@@ -292,7 +292,7 @@ class BackupManager {
       
       // Filter out system collections
       const userCollections = collectionsList.filter(c => 
-        !c.name.startsWith('system.') && c.type === 'collection'
+        !c.name.startsWith('system.') && c.name !== require('./restore-recovery').JOURNAL_COLLECTION && c.type === 'collection'
       );
       
       const collectionsInfo = [];
@@ -566,15 +566,14 @@ class BackupManager {
     }
   }
 
-  async recoverPendingRestore() {
+  async recoverPendingRestore(options = {}) {
     const recovery = new (require('./restore-recovery'))(this.userDataPath, this.dbName);
-    if (!fs.existsSync(recovery.pending) && !fs.existsSync(recovery.journal)) return;
     const { MongoClient } = require('mongodb');
     const client = new MongoClient(this.getMongoUri());
     try {
       await client.connect();
-      const result = await recovery.run(client.db(this.dbName));
-      this.appendHistory({ timestamp: new Date().toISOString(),
+      const result = await recovery.run(client.db(this.dbName), options);
+      if (!result.skipped) this.appendHistory({ timestamp: new Date().toISOString(),
         status: result.restored ? 'restored' : 'recovered', ...result });
       return result;
     } finally { await client.close(); }

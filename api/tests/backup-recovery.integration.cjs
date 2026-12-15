@@ -54,7 +54,7 @@ async function original(f) {
   assert.deepEqual(empty.options.validator, { n: { $type: 'string' } });
   assert.equal(await f.db.listCollections({ name: 'introduced' }).hasNext(), false);
 }
-for (const phase of ['write:restore-journal.json', 'drop', 'insert', 'remove:restore-pending.json']) {
+for (const phase of ['mark:prepared', 'drop', 'insert']) {
   test('SIGKILL after ' + phase + ' rolls back BSON, collections and indexes before reopening', async t => {
     const f = await fixture(t);
     await crash(f, phase);
@@ -65,7 +65,7 @@ for (const phase of ['write:restore-journal.json', 'drop', 'insert', 'remove:res
 }
 test('SIGKILL before the journal leaves old data untouched and the request can finish', async t => {
   const f = await fixture(t);
-  await crash(f, 'write:restore-snapshot.json');
+  await crash(f, 'mark:preparing');
   await original(f);
   assert.deepEqual(await f.recovery.run(f.db), { restored: true });
   assert.equal((await f.db.collection('sales').findOne({})).sku, 'replacement');
@@ -80,20 +80,20 @@ test('a second SIGKILL during rollback is recoverable on another startup', async
 });
 test('damaged rollback fails closed before touching the database', async t => {
   const f = await fixture(t);
-  await crash(f, 'write:restore-journal.json');
-  fs.appendFileSync(f.recovery.snapshot, 'broken');
+  await crash(f, 'mark:prepared');
+  await f.db.collection(RestoreRecovery.JOURNAL_COLLECTION).updateOne({kind:'snapshot'}, {$set:{bytes:new BSON.Binary(Buffer.from('broken'))}});
   await assert.rejects(f.recovery.run(f.db), /damaged/);
   await original(f);
-  assert.ok(fs.existsSync(f.recovery.journal));
+  assert.equal((await f.db.collection(RestoreRecovery.JOURNAL_COLLECTION).findOne({_id:'journal'})).phase, 'prepared');
 });
 test('duplicate insert failure restores the original database and preserves unique indexes', async t => {
   const f = await fixture(t);
-  f.recovery.remove(f.recovery.pending);
+  f.recovery.removeRequest();
   f.recovery.stage([{ name: 'sales', docs: [{ sku: 'same' }, { sku: 'same' }] }], true);
   await assert.rejects(f.recovery.run(f.db), /original database recovered/);
   await original(f);
 });
-test('space and directory-flush failures occur before database mutation', async t => {
+test('insufficient snapshot space fails before database mutation', async t => {
   const f = await fixture(t);
   const originalStat = fs.statfsSync;
   try {
@@ -101,14 +101,12 @@ test('space and directory-flush failures occur before database mutation', async 
     await assert.rejects(f.recovery.run(f.db), /Insufficient free space/);
   } finally { fs.statfsSync = originalStat; }
   await original(f);
-  f.recovery.syncDirectory = () => { throw new Error('flush denied'); };
-  await assert.rejects(f.recovery.run(f.db), /flush denied/);
-  await original(f);
+
 });
 
 test('BackupManager stages verified input without touching live data, then restores at startup', async t => {
   const f = await fixture(t);
-  f.recovery.remove(f.recovery.pending);
+  f.recovery.removeRequest();
   const folder = path.join(f.root, 'input'); fs.mkdirSync(folder);
   const json = BSON.EJSON.stringify([{ _id: new ObjectId(), sku: 'from-backup', at: new Date('2026-01-01') }], { relaxed: false });
   fs.writeFileSync(path.join(folder, 'sales.json.gz'), require('zlib').gzipSync(json));
@@ -131,10 +129,36 @@ test('BackupManager stages verified input without touching live data, then resto
 });
 test('corrupt pending input fails before snapshot or database changes', async t => {
   const f = await fixture(t);
-  const envelope = f.recovery.read(f.recovery.pending);
+  const envelope = JSON.parse(fs.readFileSync(f.recovery.pending, 'utf8'));
   envelope.data += ' ';
-  f.recovery.write(f.recovery.pending, envelope);
+  fs.writeFileSync(f.recovery.pending, JSON.stringify(envelope));
   await assert.rejects(f.recovery.run(f.db), /checksum mismatch/);
   await original(f);
-  assert.equal(fs.existsSync(f.recovery.journal), false);
+  assert.equal(await f.db.collection(RestoreRecovery.JOURNAL_COLLECTION).findOne({_id:'journal'}), null);
+});
+
+
+test('durable commit survives SIGKILL before request deletion without rollback or replay', async t => {
+  const f = await fixture(t);
+  await crash(f, 'mark:committed');
+  assert.deepEqual(await f.recovery.run(f.db), { skipped: true });
+  assert.equal((await f.db.collection('sales').findOne({})).sku, 'replacement');
+  assert.equal(await f.db.collection('introduced').countDocuments(), 1);
+});
+test('prepared recovery does not need the pending file and refuses connected operation', async t => {
+  const f = await fixture(t);
+  await crash(f, 'insert');
+  f.recovery.removeRequest();
+  await assert.rejects(f.recovery.run(f.db, { allowRestore: false }), /isolated local database/);
+  assert.deepEqual(await f.recovery.run(f.db), { recovered: true });
+  await original(f);
+});
+test('business backups exclude local rollback images and staged backups cannot overwrite the journal', async t => {
+  const f = await fixture(t);
+  await f.recovery.run(f.db);
+  const BackupManager = require('../../src/backup-manager');
+  const m = new BackupManager({userDataPath:f.root,dbName:f.database,getMongoUri:()=>mongo.getUri()});
+  const backup = await m._dumpDatabase(path.join(f.root, 'export'));
+  assert.equal(backup.collections.some(c => c.name === RestoreRecovery.JOURNAL_COLLECTION), false);
+  assert.throws(() => f.recovery.stage([{name:RestoreRecovery.JOURNAL_COLLECTION,docs:[]}],true), /Invalid restore collection/);
 });

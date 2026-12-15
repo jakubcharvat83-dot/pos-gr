@@ -10,20 +10,13 @@ const RestoreRecovery = require('../../../src/restore-recovery');
       await new Promise(() => {});
     }
   };
-  for (const method of ['write', 'drop', 'insert', 'remove']) {
+  for (const method of ['mark', 'drop', 'insert']) {
     const original = recovery[method].bind(recovery);
-    // write/remove are synchronous; throw-free IPC checkpoint then block via
-    // Atomics to simulate a process killed immediately after the fs operation.
-    if (method === 'write' || method === 'remove') {
-      recovery[method] = (...args) => {
-        const result = original(...args);
-        const label = method + ':' + require('path').basename(args[0]);
-        if (phase === label) { process.send(label); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); }
-        return result;
-      };
-    } else {
-      recovery[method] = async (...args) => { const result = await original(...args); await stop(method); return result; };
-    }
+    recovery[method] = async (...args) => {
+      const result = await original(...args);
+      await stop(method === 'mark' ? 'mark:' + args[1].phase : method);
+      return result;
+    };
   }
   await recovery.run(client.db(database));
   await client.close();

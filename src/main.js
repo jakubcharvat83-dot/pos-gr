@@ -4780,13 +4780,9 @@ app.whenReady().then(async () => {
 
   // Recover before API, sync, print polling or any other database writer starts.
   try {
-    const pendingRestore = path.join(app.getPath('userData'), 'restore-pending.json');
-    const restoreJournal = path.join(app.getPath('userData'), 'restore-journal.json');
-    if (fs.existsSync(pendingRestore) || fs.existsSync(restoreJournal)) {
-      if (!mongoDBManager?.mongoProcess || mongoDBManager.usingExternal || fs.existsSync(CLOUD_CONFIG_FILE))
-        throw new Error('Restore requires an isolated local database disconnected from Cloud.');
-    }
-    await getBackupManager().recoverPendingRestore();
+    await getBackupManager().recoverPendingRestore({
+      allowRestore: !!mongoDBManager?.mongoProcess && !mongoDBManager.usingExternal && !fs.existsSync(CLOUD_CONFIG_FILE)
+    });
   } catch (error) {
     console.error('[Restore] Startup blocked:', error.message);
     dialog.showErrorBox('Restore recovery required',
