@@ -195,3 +195,22 @@ test('UK thermal printer output preserves the VAT registration label',()=>{
   const text=lines.join('\n');assert.match(text,/VAT No\.: 464448078/);assert.doesNotMatch(text,/GSTIN/);
  }
 });
+
+test('Czech names retain every base letter on ASCII-only thermal printers', () => {
+  for (const paperWidth of ['58', '80']) {
+    for (const form of ['NFC', 'NFD']) {
+      const sale = {
+        storeName: 'Malá Skála'.normalize(form),
+        storeAddress: 'Říční ěščřžýáíéďťňůú'.normalize(form),
+        items: [{ name: 'Čerstvý čaj a ořechy'.normalize(form), qty: '1', amount: 45 }],
+        total: 45, currency: 'Kč'.normalize(form), currencyDigits: 2,
+      };
+      const { lines } = decode(renderSale(sale, { paperWidth, symbolGlyphs: false }));
+      const text = lines.join(' ').replace(/\s+/g, ' ');
+      assert.match(text, /Mala Skala/i);
+      assert.match(text, /Ricni escrzyaiedtnuu/i);
+      assert.match(text, /Cerstvy caj a orechy/i);
+      for (const line of lines) assert.ok(line.length <= COLUMNS[paperWidth]);
+    }
+  }
+});

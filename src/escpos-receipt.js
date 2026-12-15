@@ -214,6 +214,14 @@ const LETTERS = {
   '\u00dd': 'Y', '\u0178': 'Y', '\u00fd': 'y', '\u00ff': 'y',
   '\u00de': 'Th', '\u00fe': 'th',
   '\u00df': 'ss',
+  // Czech/Slovak letters beyond Latin-1/CP1252: keep the base letter.
+  '\u010c': 'C', '\u010d': 'c',
+  '\u010e': 'D', '\u010f': 'd',
+  '\u011a': 'E', '\u011b': 'e',
+  '\u0147': 'N', '\u0148': 'n',
+  '\u0158': 'R', '\u0159': 'r',
+  '\u0164': 'T', '\u0165': 't',
+  '\u016e': 'U', '\u016f': 'u',
   '\u0160': 'S', '\u0161': 's',
   '\u017d': 'Z', '\u017e': 'z',
   '\u0192': 'f',
@@ -248,7 +256,7 @@ const EURO_MARK = String.fromCharCode(1);
 let euroText = 'EUR';
 
 function ascii(s) {
-  let out = String(s == null ? '' : s);
+  let out = String(s == null ? '' : s).normalize('NFC');
   /* A backtick somebody typed into their own footer must never come out as
      a currency symbol, and the borrowed slot is a backtick. */
   out = out.replace(/`/g, "'");
