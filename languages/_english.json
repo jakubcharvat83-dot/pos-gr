@@ -5298,5 +5298,7 @@
   "lang_intro_named_shop_ready": "{shop} is set up and ready to take its first sale.",
   "lang_intro_till_ready": "Your till is set up and ready to take its first sale.",
   "lang_customer_saved_with_sale": "New customer will be saved with the sale.",
-  "lang_create_customer_with_details": "Create {name} · add details"
+  "lang_create_customer_with_details": "Create {name} · add details",
+  "lang_tender_still_to_pay": "{amount} still to pay",
+  "lang_tender_change_to_return": "{amount} change to give back"
 }

@@ -2782,10 +2782,10 @@ PosnicPro.sales = {
         if (Math.abs(diff) < 0.01) {
             $el.text(PosnicPro.i18n.t('lang_exact_amount', 'Exact amount')).removeClass('is-short is-over').addClass('is-exact').show();
         } else if (diff < 0) {
-            $el.text(money(diff) + ' still to pay')
+            $el.text(PosnicPro.i18n.t('lang_tender_still_to_pay', '{amount} still to pay').replace('{amount}', function () { return money(diff); }))
                 .removeClass('is-exact is-over').addClass('is-short').show();
         } else {
-            $el.text(money(diff) + ' change to give back')
+            $el.text(PosnicPro.i18n.t('lang_tender_change_to_return', '{amount} change to give back').replace('{amount}', function () { return money(diff); }))
                 .removeClass('is-exact is-short').addClass('is-over').show();
         }
     },
@@ -13338,15 +13338,15 @@ function updatePaymentStatusLabel() {
     const isPaid = $('#unpaid_payment_toggle').is(':checked');
     const customerPartialBalance = $('#sales_new_customer_partial_balance').val();
     
-    let statusText = 'Unpaid';
+    let statusText = PosnicPro.i18n.t('lang_unpaid', 'Unpaid');
     let statusClass = 'text-warning';
     
     if (isPaid) {
         if (customerPartialBalance === 'Partial') {
-            statusText = 'Partially Paid';
+            statusText = PosnicPro.i18n.t('lang_partially_paid_2', 'Partially Paid');
             statusClass = 'text-info';
         } else {
-            statusText = 'Paid';
+            statusText = PosnicPro.i18n.t('lang_paid', 'Paid');
             statusClass = 'text-success';
         }
     }
