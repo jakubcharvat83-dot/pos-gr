@@ -1627,6 +1627,16 @@ const processSale = async (
     // Reserve tracked stock atomically before creating the sale. A normal
     // read-then-update allows two counters to sell the same final quantity.
     const stockReservations = new Map();
+    const undoReservations = async () => {
+      for (const reservation of stockReservations.values()) {
+        const restored = await itemRepository.updateStock(reservation.itemId, reservation.quantity);
+        if (recoverRegister && !restored?.matchedCount)
+          throw new Error('Nelze potvrdit vrácení skladové rezervace. Pokladna čeká na ověření.');
+      }
+      if (recoverRegister) await require('./register-posting').release(
+        submissionDb, { branchId, licenseId }, data.register_id, finalSaleData._id
+      );
+    };
     if (id === '' && !extensionStock) {
       const stockRequests = new Map();
       for (const item of items) {
@@ -1644,15 +1654,21 @@ const processSale = async (
         stockRequests.set(key, request);
       }
 
+      if (recoverRegister) {
+        await require('./register-posting').begin(
+          submissionDb, { branchId, licenseId }, data.register_id, finalSaleData,
+          userId, context.deviceId, [...stockRequests.values()].map(request => ({
+            item_id: request.doc._id, quantity: request.quantity,
+          }))
+        );
+      }
       for (const request of stockRequests.values()) {
         const reserved = await itemRepository.deductStockIfAvailable(
           request.doc._id,
           request.quantity
         );
         if (!reserved) {
-          for (const reservation of stockReservations.values()) {
-            await itemRepository.updateStock(reservation.itemId, reservation.quantity);
-          }
+          await undoReservations();
           const latest = await itemRepository.findItemById(request.doc._id);
           return {
             status: false,
@@ -1674,6 +1690,13 @@ const processSale = async (
           opening: Number(reserved.available_quantity) + request.quantity,
           closing: Number(reserved.available_quantity),
         });
+        if (recoverRegister) await require('./register-posting').confirmReservation(
+          submissionDb, { branchId, licenseId }, data.register_id, finalSaleData._id, {
+            item_id: request.doc._id, quantity: request.quantity,
+            opening: Number(reserved.available_quantity) + request.quantity,
+            closing: Number(reserved.available_quantity),
+          }
+        );
       }
     }
 
@@ -1686,6 +1709,7 @@ const processSale = async (
     if (id === '') {
       // ADD: create a new Sale document so that the pre-save hook can
       // normalize the payload into a PHP-style 1:1 document.
+      let insertStarted = false;
       try {
         // A core payment coordinator may fence the final write against a
         // concurrently rejected/cancelled submission. This internal callback
@@ -1723,6 +1747,7 @@ const processSale = async (
         }
         // If the unique bill-number index catches a one-in-a-million clash,
         // take the next number and retry rather than fail the sale.
+        insertStarted = true;
         result = await salesRepository.createSaleUnique(finalSaleData, async () => {
           const pv = context.salesPrefix || 'INV';
           return salesRepository.generateSalesIdForBranch(branchId, { fallbackPrefix: pv });
@@ -1738,9 +1763,12 @@ const processSale = async (
         if (committed) {
           result = committed;
         } else {
-          for (const reservation of stockReservations.values()) {
-            await itemRepository.updateStock(reservation.itemId, reservation.quantity);
+          // A failed acknowledgement plus an absent read is not proof the
+          // insert cannot still commit. Keep the durable fence for review.
+          if (recoverRegister && insertStarted) {
+            throw new Error('Výsledek uložení prodeje není jistý. Pokladna čeká na ověření; neopakujte prodej.');
           }
+          await undoReservations();
           if (submissionDb && error.code === 11000) {
             const existing = await require('./desktop-submission').lookup(
               submissionDb,

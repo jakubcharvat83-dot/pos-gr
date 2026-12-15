@@ -50,6 +50,9 @@ class RegisterRepository {
       };
     }
 
+    if (acquire && document.cash_sale_pending) {
+      return { status: false, message: 'Pokladna má nedokončený prodej. Nejdříve ověřte jeho stav.' };
+    }
     if (!document.lock_device_id && acquire) {
       const acquired = await collection.updateOne(
         {
@@ -984,6 +987,9 @@ class RegisterRepository {
       if (!session) {
         return { status: false, statusCode: 409, data: '', message: ERROR_MESSAGES.REGISTER_SESSION_LOCKED };
       }
+      if (session.cash_sale_pending) {
+        return { status: false, statusCode: 409, message: 'Pokladna má nedokončený prodej. Dokončete obnovu před uzávěrkou.' };
+      }
       if (session.payment_correction_locks?.length) {
         return { status: false, statusCode: 409, message: 'Finish the pending payment correction before closing this register.' };
       }
@@ -1031,6 +1037,7 @@ class RegisterRepository {
           license: licenseToMatch,
           register_status: REGISTER_STATUS.OPENED,
           'payment_correction_locks.0': { $exists: false },
+          cash_sale_pending: { $exists: false },
           ...snapshot,
           ...(managerOverride
             ? {}

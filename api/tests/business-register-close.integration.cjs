@@ -341,3 +341,33 @@ test('close refuses a persisted sale with an unresolved register posting', async
   assert.equal(result.statusCode,409);
   assert.equal((await db.collection('cashregister').findOne({_id:doc._id})).register_status,'Opened');
 });
+
+test('close refuses pre-insert cash sale fence, including one created during close', async () => {
+  const f = await fixture();
+  const collection = db.collection('cashregister');
+  const id = new ObjectId(f.sessionId);
+  const marker = {sale_id:new ObjectId(), request_key:'in-flight-test', planned:[], confirmed:[]};
+  const getCollection = f.repository.model.getCollection;
+  let injected = false;
+  f.repository.model.getCollection = async (name) => {
+    const actual = await getCollection(name);
+    if (name !== 'cashregister') return actual;
+    return {
+      findOne: (...args) => actual.findOne(...args),
+      updateOne: async (...args) => {
+        if (!injected) {
+          injected = true;
+          await collection.updateOne({_id:id},{$set:{cash_sale_pending:marker}});
+        }
+        return actual.updateOne(...args);
+      },
+    };
+  };
+  const args = {cash_register_id:f.sessionId,lock_device_id:'till-a'};
+  try {
+    assert.equal((await f.repository.registercloseUpdate(args)).statusCode,409);
+  } finally { f.repository.model.getCollection = getCollection; }
+  assert.equal((await collection.findOne({_id:id})).register_status,'Opened');
+  assert.equal((await f.repository.registercloseUpdate(args)).statusCode,409);
+  assert.deepEqual((await collection.findOne({_id:id})).cash_sale_pending,marker);
+});

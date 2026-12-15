@@ -131,6 +131,10 @@ test('retry completes a saved cash sale register posting without another stock d
   const sale = await db.collection('sales').findOne({'items.item_id':String(item)});
   assert.ok(sale);
   assert.equal(sale.register_posting.state,'ready');
+  const guard = (await db.collection('cashregister').findOne({_id:register})).cash_sale_pending;
+  assert.equal(String(guard.sale_id),String(sale._id));
+  assert.equal(guard.confirmed.length,1);
+  assert.equal(guard.confirmed[0].closing,9);
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   const entryCount = async () => ((await db.collection('cashregister').findOne({_id:register})).register_sales || [])
     .filter(row=>String(row.sales_id)===String(sale._id)).length;
@@ -141,6 +145,7 @@ test('retry completes a saved cash sale register posting without another stock d
     assert.equal(String(replay.data._id),String(sale._id));
   }
   assert.equal(await entryCount(),1);
+  assert.equal((await db.collection('cashregister').findOne({_id:register})).cash_sale_pending,undefined);
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   assert.equal((await db.collection('sales').findOne({_id:sale._id})).register_posting.state,'posted');
   assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),1);
@@ -196,4 +201,82 @@ test('lost sale insert acknowledgement does not restore already sold stock', asy
   assert.equal(String(replay.data._id),String(sale._id));
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   assert.equal((await db.collection('cashregister').findOne({_id:register})).register_sales.filter(x=>String(x.sales_id)===String(sale._id)).length,1);
+});
+
+test('interruption after a stock debit before sale insert leaves evidence and blocks blind retry', async () => {
+  const item = new ObjectId(), till = new ObjectId();
+  await db.collection('cashregister').insertOne({
+    _id:till, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    register_status:'Opened',current_user_id:context.userId,lock_device_id:context.deviceId,
+  });
+  await db.collection('items').insertOne({
+    _id:item, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    name:'Interrupted reservation', unit:'Pc', selling_price:121, company_price:0, available_quantity:10,
+    track_inventory:true, negative_stock:false, item_status:'active', status:1, tax:21, tax_type:'inclusive',
+  });
+  const payload = {
+    idempotencyKey:'cz-cash-before-insert', date:new Date(), register_id:String(till),
+    payment_mode:'Cash', multi_payment:{Cash:121}, customer_name:'Walk-In-Customer',
+    items:[{item_id:String(item),item_quantity:'1',item_price_total:'121',sale_inline_item_price:'121',tax:21,tax_type:'inclusive'}],
+  };
+  const ItemRepository = require('../src/repositories/item.repository');
+  const deduct = ItemRepository.prototype.deductStockIfAvailable;
+  ItemRepository.prototype.deductStockIfAvailable = async function (...args) {
+    await deduct.apply(this,args);
+    throw new Error('injected interruption after debit before reservation acknowledgement');
+  };
+  try {
+    assert.equal((await sales.processSale(structuredClone(payload),'','Add',context)).status,false);
+  } finally { ItemRepository.prototype.deductStockIfAvailable = deduct; }
+  const doc = await db.collection('cashregister').findOne({_id:till});
+  assert.ok(doc.cash_sale_pending);
+  assert.equal(String(doc.cash_sale_pending.planned[0].item_id),String(item));
+  assert.equal(doc.cash_sale_pending.planned[0].quantity,1);
+  assert.equal(doc.cash_sale_pending.confirmed.length,0);
+  assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),0);
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  for (const idempotencyKey of [payload.idempotencyKey,'another-request']) {
+    assert.equal((await sales.processSale({...structuredClone(payload),idempotencyKey},'','Add',context)).status,false);
+  }
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),0);
+});
+
+test('definitively rejected second stock reservation restores the first and releases the fence', async () => {
+  const till = new ObjectId(), first = new ObjectId(), second = new ObjectId();
+  await db.collection('cashregister').insertOne({
+    _id:till, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    register_status:'Opened',current_user_id:context.userId,lock_device_id:context.deviceId,
+  });
+  for (const item of [first,second]) {
+    await db.collection('items').insertOne({
+      _id:item, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+      name:'Reservation rollback '+item, unit:'Pc', selling_price:121, company_price:0, available_quantity:10,
+      track_inventory:true, negative_stock:false, item_status:'active', status:1, tax:21, tax_type:'inclusive',
+    });
+  }
+  const payload = {
+    idempotencyKey:'cz-cash-confirmed-rejection', date:new Date(), register_id:String(till),
+    payment_mode:'Cash', multi_payment:{Cash:242}, customer_name:'Walk-In-Customer',
+    items:[first,second].map(item=>({item_id:String(item),item_quantity:'1',item_price_total:'121',sale_inline_item_price:'121',tax:21,tax_type:'inclusive'})),
+  };
+  const ItemRepository = require('../src/repositories/item.repository');
+  const deduct = ItemRepository.prototype.deductStockIfAvailable;
+  let calls = 0;
+  ItemRepository.prototype.deductStockIfAvailable = async function (...args) {
+    if (++calls === 2) return null;
+    return deduct.apply(this,args);
+  };
+  try {
+    assert.equal((await sales.processSale(structuredClone(payload),'','Add',context)).status,false);
+  } finally { ItemRepository.prototype.deductStockIfAvailable = deduct; }
+  assert.equal(calls,2);
+  assert.equal((await db.collection('cashregister').findOne({_id:till})).cash_sale_pending,undefined);
+  assert.equal((await db.collection('items').findOne({_id:first})).available_quantity,10);
+  assert.equal((await db.collection('items').findOne({_id:second})).available_quantity,10);
+  assert.equal(await db.collection('sales').countDocuments({'items.item_id':{$in:[String(first),String(second)]}}),0);
+  assert.equal((await sales.processSale(structuredClone(payload),'','Add',context)).status,true);
+  assert.equal((await db.collection('cashregister').findOne({_id:till})).cash_sale_pending,undefined);
+  assert.equal((await db.collection('items').findOne({_id:first})).available_quantity,9);
+  assert.equal((await db.collection('items').findOne({_id:second})).available_quantity,9);
 });

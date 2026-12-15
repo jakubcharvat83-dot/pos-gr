@@ -14,6 +14,43 @@ function pending(message) {
   return error;
 }
 
+function registerScope(scope, registerId) {
+  return { _id: new ObjectId(String(registerId)), branch_id: scope.branchId, license: scope.licenseId };
+}
+
+async function begin(db, scope, registerId, sale, actor, deviceId, planned) {
+  const filter = {
+    ...registerScope(scope, registerId), register_status: 'Opened',
+    current_user_id: { $in: [actor, String(actor)] },
+    lock_device_id: String(deviceId || 'unknown'),
+    cash_sale_pending: { $exists: false },
+  };
+  const result = await db.collection('cashregister').updateOne(filter, {
+    $set: { cash_sale_pending: {
+      sale_id: sale._id, request_key: sale.idempotency_key,
+      payload_hash: sale.submission_payload_hash, started_at: new Date(),
+      planned, confirmed: [],
+    } },
+  });
+  if (!result.matchedCount) {
+    throw pending('Pokladna není dostupná nebo má nedokončený prodej. Neopakujte prodej bez ověření.');
+  }
+}
+
+async function confirmReservation(db, scope, registerId, saleId, reservation) {
+  const result = await db.collection('cashregister').updateOne({
+    ...registerScope(scope, registerId), register_status: 'Opened',
+    'cash_sale_pending.sale_id': saleId,
+  }, { $push: { 'cash_sale_pending.confirmed': reservation } });
+  if (!result.matchedCount) throw pending('Nelze potvrdit skladovou rezervaci. Ověřte prodej a sklad.');
+}
+
+async function release(db, scope, registerId, saleId) {
+  await db.collection('cashregister').updateOne({
+    ...registerScope(scope, registerId), 'cash_sale_pending.sale_id': new ObjectId(String(saleId)),
+  }, { $unset: { cash_sale_pending: '' } });
+}
+
 async function ready(db, scope, saleId) {
   const filter = scopeFilter(scope, saleId);
   const updated = await db.collection('sales').updateOne(
@@ -31,7 +68,11 @@ async function finish(db, scope, saleId) {
   const sale = await sales.findOne(filter);
   if (!sale) throw pending('Uložený prodej nebyl nalezen. Neopakujte prodej s novým číslem.');
   const posting = sale.register_posting;
-  if (!posting || posting.state === 'posted') return;
+  if (!posting) return;
+  if (posting.state === 'posted') {
+    if (ObjectId.isValid(sale.cashregister_id)) await release(db, scope, sale.cashregister_id, sale._id);
+    return;
+  }
   if (posting.state !== 'ready') {
     throw pending('Prodej je uložen, ale stav skladového zápisu není potvrzen. Neprodávejte znovu; ověřte sklad.');
   }
@@ -52,10 +93,14 @@ async function finish(db, scope, saleId) {
   if (!result.matchedCount && !(await registers.findOne(exists, { projection: { _id: 1 } }))) {
     throw pending('Prodej je uložen, ale zápis do směny čeká na ověření. Neprodávejte znovu.');
   }
-  await sales.updateOne(
+  const marked = await sales.updateOne(
     { ...filter, 'register_posting.state': 'ready' },
     { $set: { 'register_posting.state': 'posted' } }
   );
+  if (!marked.matchedCount && !(await sales.findOne({ ...filter, 'register_posting.state': 'posted' }))) {
+    throw pending('Nelze potvrdit dokončení zápisu prodeje.');
+  }
+  await release(db, scope, sale.cashregister_id, sale._id);
 }
 
-module.exports = { ready, finish };
+module.exports = { begin, confirmReservation, release, ready, finish };
