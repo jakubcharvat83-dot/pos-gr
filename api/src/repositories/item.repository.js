@@ -1,3 +1,7 @@
+// Absolute stock writes must not invalidate an unresolved cash-sale debit.
+// MongoDB evaluates this predicate atomically with the stock write.
+const noPendingCashStock = { cash_sale_reservations: { $in: [null, {}] } };
+const pendingStockMessage = 'Sklad má nedokončený prodej. Nejprve ověřte jeho stav.';
 const pricingAuthority = require('../services/pricing-authority');
 const itemCreationOrigin = require('../utils/item-creation-origin');
 const sellingPriceHold = require('../utils/selling-price-hold');
@@ -1065,8 +1069,8 @@ class ItemRepository extends BaseModel {
       const oldV = Number(it.available_quantity) || 0;
       const newV = parts.compute(oldV);
       if (newV === oldV) continue;
-      await collection.updateOne(
-        { _id: it._id },
+      const stockWrite = await collection.updateOne(
+        { _id: it._id, ...noPendingCashStock, available_quantity: it.available_quantity },
         {
           $set: {
             available_quantity: newV,
@@ -1076,6 +1080,7 @@ class ItemRepository extends BaseModel {
           },
         }
       );
+      if (!stockWrite.matchedCount) continue;
       updated += 1;
 
       // Audit each changed, inventory-tracked item to stocklogs, exactly as the
@@ -2322,11 +2327,12 @@ class ItemRepository extends BaseModel {
         {
           _id: itemObjectId,
           license: licenseObjectId,
+          ...(writesQuantity ? noPendingCashStock : {}),
           ...sellingPriceHold.writable(updateData.selling_price),
         },
         { $set: updateData }
       );
-      if (!itemWrite.matchedCount) return { status: false, message: sellingPriceHold.message };
+      if (!itemWrite.matchedCount) return { status: false, message: writesQuantity ? pendingStockMessage + ' ' + sellingPriceHold.message : sellingPriceHold.message };
 
       // Record any tracked change against the item's history. Best effort.
       await this.logItemChanges(
@@ -3835,8 +3841,8 @@ class ItemRepository extends BaseModel {
           skipped += 1;
           continue;
         }
-        await collection.updateOne(
-          { _id: item._id },
+        const stockWrite = await collection.updateOne(
+          { ...filter, ...noPendingCashStock, available_quantity: item.available_quantity },
           {
             $set: {
               available_quantity: newV,
@@ -3846,6 +3852,7 @@ class ItemRepository extends BaseModel {
             },
           }
         );
+        if (!stockWrite.matchedCount) { skipped += 1; continue; }
         updated += 1;
         updatedItemIds.push(String(item._id));
 
@@ -5975,10 +5982,10 @@ class ItemRepository extends BaseModel {
       if (value === '' || value === null || !Number.isFinite(quantity))
         throw new Error('Invalid quantity');
       const result = await collection.updateOne(
-        { _id: objectId, ...require('../utils/record-scope').scope(context) },
+        { _id: objectId, ...require('../utils/record-scope').scope(context), ...noPendingCashStock },
         { $set: { available_quantity: quantity, updated_date: new Date() } }
       );
-      if (!result.matchedCount) return { status: false, message: 'Item not found' };
+      if (!result.matchedCount) return { status: false, message: 'Item not found or ' + pendingStockMessage };
 
       return { status: true, message: 'Quantity updated' };
     } catch (error) {
@@ -7686,11 +7693,11 @@ class ItemRepository extends BaseModel {
             updated_by_id: userId,
           };
           const itemWrite = await collection.updateOne(
-            { _id: matched._id, ...sellingPriceHold.writable(setFields.selling_price) },
+            { _id: matched._id, ...noPendingCashStock, ...sellingPriceHold.writable(setFields.selling_price) },
             { $set: setFields }
           );
           if (!itemWrite.matchedCount) {
-            importNotes.push(`${updateData.name}: ${sellingPriceHold.message}`);
+            importNotes.push(`${updateData.name}: ${pendingStockMessage} / ${sellingPriceHold.message}`);
             continue;
           }
           updatedIds.push(matched._id);

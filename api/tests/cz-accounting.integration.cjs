@@ -306,3 +306,38 @@ test('scoped stock receipt prevents duplicate debit and duplicate compensation',
   assert.equal(doc.available_quantity,10);
   assert.deepEqual(doc.cash_sale_reservations,{});
 });
+
+test('absolute stock edits cannot overwrite an unresolved cash reservation', async () => {
+  const ItemRepository = require('../src/repositories/item.repository');
+  const repo = new ItemRepository(), item = new ObjectId(), attempt = new ObjectId();
+  const options = {cashSaleId:attempt,branchId:new ObjectId(context.branchId),licenseId:new ObjectId(context.licenseId)};
+  const items = db.collection('items');
+  await items.insertOne({_id:item,branch_id:options.branchId,license:options.licenseId,available_quantity:10,track_inventory:true});
+  assert.equal((await repo.deductStockIfAvailable(item,2,options)).available_quantity,8);
+  const edit = await repo.updateItemQuantity(item,10,context);
+  assert.equal(edit.status,false,'stale absolute quantity must be rejected during a pending sale');
+  assert.equal((await items.findOne({_id:item})).available_quantity,8);
+  assert.equal((await repo.undoCashSaleReservation(item,2,options)).matchedCount,1);
+  assert.equal((await items.findOne({_id:item})).available_quantity,10);
+  assert.equal((await repo.updateItemQuantity(item,11,context)).status,true);
+  assert.equal((await items.findOne({_id:item})).available_quantity,11);
+});
+
+test('CSV reimport cannot overwrite a pending cash reservation', async () => {
+  const ItemRepository = require('../src/repositories/item.repository');
+  const repo = new ItemRepository();
+  repo.checkPlan = async () => 100;
+  const row = {name:'Reservation import',itemid:'RES-IMPORT',category_name:'Fixture',
+    discount_amount:0,discount_percentage:0,tax:0,tax_type:'exclusive',mrp_price:10,
+    company_price:5,selling_price:10,available_quantity:10,unit:'Pc',sort_order:0};
+  assert.equal((await repo.importItems([{...row}],context)).status,true);
+  const items = db.collection('items');
+  const item = await items.findOne({itemid:row.itemid});
+  await items.updateOne({_id:item._id},{$set:{track_inventory:true}});
+  const options = {cashSaleId:new ObjectId(),branchId:new ObjectId(context.branchId),licenseId:new ObjectId(context.licenseId)};
+  assert.equal((await repo.deductStockIfAvailable(item._id,2,options)).available_quantity,8);
+  await repo.importItems([{...row}],context);
+  assert.equal((await items.findOne({_id:item._id})).available_quantity,8);
+  await repo.undoCashSaleReservation(item._id,2,options);
+  assert.equal((await items.findOne({_id:item._id})).available_quantity,10);
+});
