@@ -12959,8 +12959,17 @@ PosnicPro.sales.setCustomerPopup = function (open, returnFocus) {
     $('#sales_customer_btn').attr('aria-expanded', String(open));
     if (open) {
         $('#sales_customer_search').prop('hidden', true);
-        $('#sales_customer_detail_name').text($('#sales_new_customer_name').val() || 'Walk-in customer');
-        $('#sales_customer_status').text($('#sales_new_customer_id').val() ? '' : 'New customer will be saved with the sale.');
+        var name = $('#sales_new_customer_name').val() || '';
+        var id = $('#sales_new_customer_id').val();
+        var isWalkIn = !name;
+        if (id && /^walk[- ]in customer$/i.test(name.trim())) {
+            try {
+                var def = JSON.parse(PosnicPro.local.get('defaultcustomer') || '{}');
+                isWalkIn = String(def.customer_id || '') === String(id);
+            } catch (e) { /* keep the original customer name */ }
+        }
+        $('#sales_customer_detail_name').text(isWalkIn ? PosnicPro.i18n.t('lang_walk_in_customer', 'Walk-in customer') : name);
+        $('#sales_customer_status').text(id ? '' : PosnicPro.i18n.t('lang_customer_saved_with_sale', 'New customer will be saved with the sale.'));
         PosnicPro.sales.updateCustomerGst();
         $('#sales_new_customer_phone').trigger('focus');
     } else {
@@ -12990,7 +12999,10 @@ $('#sales_new_customer_name').on('focus input', function () {
     $('#sales_customer_search').prop('hidden', false);
     PosnicPro.sales.renderRecentCustomers();
     $('#sales_recent_customers').toggle(!this.value.trim());
-    $('#sales_customer_add_new').text(this.value.trim() ? 'Create ' + this.value.trim() + ' · add details' : 'Add customer details');
+    var name = this.value.trim();
+    $('#sales_customer_add_new').text(name
+        ? PosnicPro.i18n.t('lang_create_customer_with_details', 'Create {name} · add details').replace('{name}', function () { return name; })
+        : PosnicPro.i18n.t('lang_add_new_customer_details', 'Add new customer details'));
 });
 $('#sales_new_customer_name').on('keydown', function (e) {
     if (e.key === 'Escape') $('#sales_customer_search').prop('hidden', true);

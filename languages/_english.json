@@ -5296,5 +5296,7 @@
   "lang_intro_clean_catalogue": "Clean catalogue selected. You can add sample data later under Manage > Demo Data.",
   "lang_intro_step": "Step {current} of {total}",
   "lang_intro_named_shop_ready": "{shop} is set up and ready to take its first sale.",
-  "lang_intro_till_ready": "Your till is set up and ready to take its first sale."
+  "lang_intro_till_ready": "Your till is set up and ready to take its first sale.",
+  "lang_customer_saved_with_sale": "New customer will be saved with the sale.",
+  "lang_create_customer_with_details": "Create {name} · add details"
 }

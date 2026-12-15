@@ -5469,5 +5469,7 @@
   "lang_intro_clean_catalogue": "Prázdný katalog. Ukázková data můžete přidat později v části Správa > Ukázková data.",
   "lang_intro_step": "Krok {current} ze {total}",
   "lang_intro_named_shop_ready": "{shop} – připraveno k prvnímu prodeji.",
-  "lang_intro_till_ready": "Vaše pokladna je připravena k prvnímu prodeji."
+  "lang_intro_till_ready": "Vaše pokladna je připravena k prvnímu prodeji.",
+  "lang_customer_saved_with_sale": "Nový zákazník se uloží společně s prodejem.",
+  "lang_create_customer_with_details": "Vytvořit zákazníka {name} a doplnit údaje"
 }
