@@ -2143,6 +2143,7 @@ Sale.kioskOrderModel = async function (data) {
        * the PHP-quirk locals the code below reads are reproduced exactly.
        */
       const engineLine = computeLineTax({
+        roundingPolicy: require('../services/tax-profiles').lineRoundingForBranch(branchDoc),
         itemAmount,
         sellingPrice,
         itemQuantity,
@@ -2231,18 +2232,22 @@ Sale.kioskOrderModel = async function (data) {
         cgst_tax: parseFloat(csgst_value),
         sgst_tax: parseFloat(csgst_value),
         tax_name: doc.tax_name,
-        tax_amount: parseFloat(item.gst) || 0,
+        tax_amount: require('../services/tax-profiles').lineRoundingForBranch(branchDoc)
+          ? engineLine.taxForItem : parseFloat(item.gst) || 0,
         tax_fields: doc.tax_fields,
         track_inventory: doc.track_inventory,
         negative_stock: doc.negative_stock ?? false,
       });
     }
 
+    // Round Czech header sums to the same precision as their stored lines.
+    const headerMoney = require('../services/tax-profiles').lineRoundingForBranch(branchDoc)
+      ? require('../services/tax-engine').round2 : value => value;
     // Final totals after all items
-    const sale_tot_amount_final = total_data.reduce((s, i) => s + i.totalsales_Amount, 0);
-    const sale_subtotal_amount = subtotal_data.reduce((s, i) => s + i.subtotal_amount, 0);
-    const sale_discount_amount = discount_data.reduce((s, i) => s + i.discount_amount, 0);
-    const sale_tax_amount = tax_data.reduce((s, i) => s + i.tax_amount, 0);
+    const sale_tot_amount_final = headerMoney(total_data.reduce((s, i) => s + i.totalsales_Amount, 0));
+    const sale_subtotal_amount = headerMoney(subtotal_data.reduce((s, i) => s + i.subtotal_amount, 0));
+    const sale_discount_amount = headerMoney(discount_data.reduce((s, i) => s + i.discount_amount, 0));
+    const sale_tax_amount = headerMoney(tax_data.reduce((s, i) => s + i.tax_amount, 0));
     const sale_company_amount = total_company_data.reduce((s, i) => s + i.company_amount, 0);
 
     // Generate date

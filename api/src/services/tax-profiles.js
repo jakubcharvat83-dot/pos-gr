@@ -130,4 +130,8 @@ module.exports = {
   registrationValid,
   buildTaxComponents,
   resetForTests,
+  lineRoundingForBranch(branch) {
+    const { code, profile } = profileForBranch(branch);
+    return code === 'CZ' ? profile.rounding : undefined;
+  },
 };

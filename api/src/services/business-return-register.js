@@ -5,7 +5,12 @@ const { ObjectId } = require('mongodb');
  * and owned by this actor/device in the invoice branch. Payload scope is never
  * copied directly into persisted financial facts. This does not grant refunds. */
 async function verifiedReturnRegister(db, { sessionId, license, branchId, actorId, deviceId, at }) {
-  if (sessionId === undefined || sessionId === null || sessionId === '') return null;
+  if (sessionId === undefined || sessionId === null || sessionId === '') {
+    if (process.env.POSNIC_DESKTOP === '1' && !require('../db/tenant-context').isMultiTenant()) {
+      throw Object.assign(new Error('Resume your register before recording this refund'), { status: 409 });
+    }
+    return null;
+  }
   const valid = (value) => /^[a-f\d]{24}$/.test(String(value || ''));
   if (
     typeof sessionId !== 'string' ||

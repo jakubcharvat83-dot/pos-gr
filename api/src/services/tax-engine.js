@@ -160,6 +160,14 @@ function computeLineTax(line) {
     subtotal = itemAmount;
   }
 
+  // Only the Czech profile opts into line rounding. Keep legacy countries unchanged.
+  if (line.roundingPolicy?.granularity === 'line' && line.roundingPolicy?.mode === 'half-up') {
+    total = round2(total);
+    tax = round2(tax);
+    taxForItem = tax;
+    discount = round2(discount);
+    subtotal = round2(total - tax + discount);
+  }
   return { total, tax, taxForItem, discount, subtotal, effectiveTax, effectiveTaxType };
 }
 
