@@ -135,6 +135,7 @@ test('retry completes a saved cash sale register posting without another stock d
   assert.equal(String(guard.sale_id),String(sale._id));
   assert.equal(guard.confirmed.length,1);
   assert.equal(guard.confirmed[0].closing,9);
+  assert.equal((await db.collection('items').findOne({_id:item})).cash_sale_reservations[String(sale._id)].quantity,1);
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   const entryCount = async () => ((await db.collection('cashregister').findOne({_id:register})).register_sales || [])
     .filter(row=>String(row.sales_id)===String(sale._id)).length;
@@ -146,6 +147,7 @@ test('retry completes a saved cash sale register posting without another stock d
   }
   assert.equal(await entryCount(),1);
   assert.equal((await db.collection('cashregister').findOne({_id:register})).cash_sale_pending,undefined);
+  assert.equal((await db.collection('items').findOne({_id:item})).cash_sale_reservations?.[String(sale._id)],undefined);
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   assert.equal((await db.collection('sales').findOne({_id:sale._id})).register_posting.state,'posted');
   assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),1);
@@ -233,6 +235,8 @@ test('interruption after a stock debit before sale insert leaves evidence and bl
   assert.equal(String(doc.cash_sale_pending.planned[0].item_id),String(item));
   assert.equal(doc.cash_sale_pending.planned[0].quantity,1);
   assert.equal(doc.cash_sale_pending.confirmed.length,0);
+  const receipt = (await db.collection('items').findOne({_id:item})).cash_sale_reservations?.[String(doc.cash_sale_pending.sale_id)];
+  assert.equal(receipt?.quantity,1);
   assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),0);
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
   for (const idempotencyKey of [payload.idempotencyKey,'another-request']) {
@@ -274,9 +278,31 @@ test('definitively rejected second stock reservation restores the first and rele
   assert.equal((await db.collection('cashregister').findOne({_id:till})).cash_sale_pending,undefined);
   assert.equal((await db.collection('items').findOne({_id:first})).available_quantity,10);
   assert.equal((await db.collection('items').findOne({_id:second})).available_quantity,10);
+  assert.deepEqual((await db.collection('items').findOne({_id:first})).cash_sale_reservations,{});
   assert.equal(await db.collection('sales').countDocuments({'items.item_id':{$in:[String(first),String(second)]}}),0);
   assert.equal((await sales.processSale(structuredClone(payload),'','Add',context)).status,true);
   assert.equal((await db.collection('cashregister').findOne({_id:till})).cash_sale_pending,undefined);
   assert.equal((await db.collection('items').findOne({_id:first})).available_quantity,9);
   assert.equal((await db.collection('items').findOne({_id:second})).available_quantity,9);
+});
+
+test('scoped stock receipt prevents duplicate debit and duplicate compensation', async () => {
+  const ItemRepository = require('../src/repositories/item.repository');
+  const repo = new ItemRepository();
+  const item = new ObjectId(), attempt = new ObjectId();
+  const options = {cashSaleId:attempt,branchId:new ObjectId(context.branchId),licenseId:new ObjectId(context.licenseId)};
+  const items = db.collection('items');
+  await items.insertOne({_id:item,branch_id:options.branchId,license:options.licenseId,available_quantity:10,track_inventory:true,negative_stock:false});
+  assert.equal(await repo.deductStockIfAvailable(item,2,{...options,branchId:new ObjectId()}),null);
+  const deducted = await repo.deductStockIfAvailable(item,2,options);
+  assert.equal(deducted.available_quantity,8);
+  assert.equal(await repo.deductStockIfAvailable(item,2,options),null);
+  assert.equal((await items.findOne({_id:item})).available_quantity,8);
+  assert.equal((await repo.undoCashSaleReservation(item,3,options)).matchedCount,0);
+  assert.equal((await repo.undoCashSaleReservation(item,2,{...options,licenseId:new ObjectId()})).matchedCount,0);
+  assert.equal((await repo.undoCashSaleReservation(item,2,options)).matchedCount,1);
+  assert.equal((await repo.undoCashSaleReservation(item,2,options)).matchedCount,0);
+  const doc = await items.findOne({_id:item});
+  assert.equal(doc.available_quantity,10);
+  assert.deepEqual(doc.cash_sale_reservations,{});
 });

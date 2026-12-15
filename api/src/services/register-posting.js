@@ -46,9 +46,22 @@ async function confirmReservation(db, scope, registerId, saleId, reservation) {
 }
 
 async function release(db, scope, registerId, saleId) {
-  await db.collection('cashregister').updateOne({
-    ...registerScope(scope, registerId), 'cash_sale_pending.sale_id': new ObjectId(String(saleId)),
-  }, { $unset: { cash_sale_pending: '' } });
+  const id = new ObjectId(String(saleId));
+  const filter = { ...registerScope(scope, registerId), 'cash_sale_pending.sale_id': id };
+  const registers = db.collection('cashregister');
+  const current = await registers.findOne(filter, { projection: { cash_sale_pending: 1 } });
+  if (!current) return;
+  // Only release is called after a confirmed rollback or posted sale.
+  // Remove temporary receipts only for this exact attempt and scope.
+  const itemIds = (current.cash_sale_pending.planned || []).map(row => row.item_id);
+  const marker = 'cash_sale_reservations.' + String(id);
+  if (itemIds.length) {
+    await db.collection('items').updateMany({
+      _id: { $in: itemIds }, branch_id: scope.branchId, license: scope.licenseId,
+      [marker]: { $exists: true },
+    }, { $unset: { [marker]: '' } });
+  }
+  await registers.updateOne(filter, { $unset: { cash_sale_pending: '' } });
 }
 
 async function ready(db, scope, saleId) {

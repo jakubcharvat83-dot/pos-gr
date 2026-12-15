@@ -1629,7 +1629,10 @@ const processSale = async (
     const stockReservations = new Map();
     const undoReservations = async () => {
       for (const reservation of stockReservations.values()) {
-        const restored = await itemRepository.updateStock(reservation.itemId, reservation.quantity);
+        const restored = recoverRegister
+          ? await itemRepository.undoCashSaleReservation(reservation.itemId, reservation.quantity,
+              { cashSaleId: finalSaleData._id, branchId, licenseId })
+          : await itemRepository.updateStock(reservation.itemId, reservation.quantity);
         if (recoverRegister && !restored?.matchedCount)
           throw new Error('Nelze potvrdit vrácení skladové rezervace. Pokladna čeká na ověření.');
       }
@@ -1665,7 +1668,8 @@ const processSale = async (
       for (const request of stockRequests.values()) {
         const reserved = await itemRepository.deductStockIfAvailable(
           request.doc._id,
-          request.quantity
+          request.quantity,
+          ...(recoverRegister ? [{ cashSaleId: finalSaleData._id, branchId, licenseId }] : [])
         );
         if (!reserved) {
           await undoReservations();

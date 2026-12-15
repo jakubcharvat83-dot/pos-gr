@@ -8222,20 +8222,33 @@ class ItemRepository extends BaseModel {
    * Atomically deduct stock only when the requested quantity is available.
    * This prevents two billing counters from both passing a stale read check.
    */
-  async deductStockIfAvailable(itemId, quantity) {
+  async deductStockIfAvailable(itemId, quantity, options = {}) {
     const collection = await this.getCollection(this.collectionName);
     const objectId = this.toObjectId(itemId);
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty <= 0) return null;
 
+    const filter = {
+      _id: objectId,
+      available_quantity: { $gte: qty },
+      track_inventory: { $in: [true, 'true'] },
+      negative_stock: { $ne: true },
+    };
+    const fields = { updated_date: new Date() };
+    if (options.cashSaleId) {
+      const key = String(options.cashSaleId);
+      if (!/^[a-f0-9]{24}$/.test(key) || !options.branchId || !options.licenseId)
+        throw new Error('Invalid scoped stock reservation identity');
+      const marker = 'cash_sale_reservations.' + key;
+      Object.assign(filter, { branch_id: options.branchId, license: options.licenseId,
+        [marker]: { $exists: false } });
+      // One MongoDB document write is atomic: a lost response cannot leave
+      // the debit without its reservation receipt.
+      fields[marker] = { quantity: qty, recorded_at: new Date() };
+    }
     const result = await collection.findOneAndUpdate(
-      {
-        _id: objectId,
-        available_quantity: { $gte: qty },
-        track_inventory: { $in: [true, 'true'] },
-        negative_stock: { $ne: true },
-      },
-      { $inc: { available_quantity: -qty }, $set: { updated_date: new Date() } },
+      filter,
+      { $inc: { available_quantity: -qty }, $set: fields },
       { returnDocument: 'after' }
     );
 
@@ -8247,6 +8260,28 @@ class ItemRepository extends BaseModel {
       await require('../sync/outbox').enqueueInventory(objectId, 'sale_inventory');
     }
     return deducted;
+  }
+
+  // Undo only the matching confirmed debit; the quantity increment and
+  // removal of the receipt happen in one write.
+  async undoCashSaleReservation(itemId, quantity, options) {
+    const key = String(options.cashSaleId);
+    const qty = Number(quantity);
+    if (!/^[a-f0-9]{24}$/.test(key) || !options.branchId || !options.licenseId ||
+        !Number.isFinite(qty) || qty <= 0) throw new Error('Invalid scoped stock reservation');
+    const objectId = this.toObjectId(itemId);
+    const marker = 'cash_sale_reservations.' + key;
+    const collection = await this.getCollection(this.collectionName);
+    const result = await collection.updateOne({
+      _id: objectId, branch_id: options.branchId, license: options.licenseId,
+      [marker + '.quantity']: qty,
+    }, {
+      $inc: { available_quantity: qty },
+      $unset: { [marker]: '' },
+      $set: { updated_date: new Date() },
+    });
+    if (result.matchedCount) await require('../sync/outbox').enqueueInventory(objectId, 'sale_inventory');
+    return result;
   }
 
   /**
