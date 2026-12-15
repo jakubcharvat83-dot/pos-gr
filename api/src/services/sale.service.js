@@ -1552,6 +1552,9 @@ const processSale = async (
       !finalSaleData.source_invoice_id && !finalSaleData.table_number &&
       !/^take[\s_-]*away$/i.test(finalSaleData.dine_type || '');
     if (recoverRegister) {
+      // Identify this exact insert attempt, not just another concurrent sale
+      // with the same request ID, before deciding to undo its reservation.
+      finalSaleData._id = new ObjectId();
       finalSaleData.register_posting = {
         state: 'stock_pending',
         entry: {
@@ -1725,28 +1728,39 @@ const processSale = async (
           return salesRepository.generateSalesIdForBranch(branchId, { fallbackPrefix: pv });
         });
       } catch (error) {
-        for (const reservation of stockReservations.values()) {
-          await itemRepository.updateStock(reservation.itemId, reservation.quantity);
+        // The driver can throw after MongoDB has committed the insert. Never
+        // compensate an exact committed attempt or mistake a concurrent winner
+        // for this attempt. If the read itself fails, leave stock untouched.
+        const committed = recoverRegister && await submissionDb.collection('sales').findOne({
+          _id: finalSaleData._id, branch_id: branchId, license: licenseId,
+          idempotency_key: finalSaleData.idempotency_key,
+        });
+        if (committed) {
+          result = committed;
+        } else {
+          for (const reservation of stockReservations.values()) {
+            await itemRepository.updateStock(reservation.itemId, reservation.quantity);
+          }
+          if (submissionDb && error.code === 11000) {
+            const existing = await require('./desktop-submission').lookup(
+              submissionDb,
+              { branchId, license: licenseId },
+              String(userId || ''),
+              extensionSubmission || submittedPayload
+            );
+            if (existing) return await savedAnswer(existing._id, existing.sales_id, true);
+          }
+          if (seatingAttempt && error.code === 11000) {
+            const existing = await seatingDb.collection('sales').findOne({
+              _id: finalSaleData._id,
+              branch_id: branchId,
+              license: licenseId,
+              seating_request_id: seatingAttempt.claim.id,
+            });
+            if (existing) return await savedAnswer(existing._id, existing.sales_id, true);
+          }
+          throw error;
         }
-        if (submissionDb && error.code === 11000) {
-          const existing = await require('./desktop-submission').lookup(
-            submissionDb,
-            { branchId, license: licenseId },
-            String(userId || ''),
-            extensionSubmission || submittedPayload
-          );
-          if (existing) return await savedAnswer(existing._id, existing.sales_id, true);
-        }
-        if (seatingAttempt && error.code === 11000) {
-          const existing = await seatingDb.collection('sales').findOne({
-            _id: finalSaleData._id,
-            branch_id: branchId,
-            license: licenseId,
-            seating_request_id: seatingAttempt.claim.id,
-          });
-          if (existing) return await savedAnswer(existing._id, existing.sales_id, true);
-        }
-        throw error;
       }
     } else {
       // EDIT: load the existing document and apply the PHP-compatible
@@ -1830,7 +1844,7 @@ const processSale = async (
     const saleId = id === '' ? result._id : new ObjectId(id);
     // For new sales use generated prefixId; for edits, keep the existing sales_id if available
     const salePrefixedId =
-      id === '' ? prefixId : existingSale && existingSale.sales_id ? existingSale.sales_id : '';
+      id === '' ? (result.sales_id || prefixId) : existingSale && existingSale.sales_id ? existingSale.sales_id : '';
 
     // The till saves through this service; handset orders notify from the
     // repository. Wake the same kitchen queue as soon as this write commits,

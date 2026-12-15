@@ -163,3 +163,37 @@ test('posting recovery is idempotent after lost final acknowledgement and refuse
   assert.equal(await count(),1);
   await db.collection('sales').updateOne(filter,{$set:{'register_posting.state':'posted'}});
 });
+
+test('lost sale insert acknowledgement does not restore already sold stock', async () => {
+  const item = new ObjectId();
+  await db.collection('items').insertOne({
+    _id:item, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    name:'Lost acknowledgement', unit:'Pc', selling_price:121, company_price:0, available_quantity:10,
+    track_inventory:true, negative_stock:false, item_status:'active', status:1, tax:21, tax_type:'inclusive',
+  });
+  const payload = {
+    idempotencyKey:'cz-cash-insert-ack-test', date:new Date(), register_id:String(register),
+    payment_mode:'Cash', multi_payment:{Cash:121}, customer_name:'Walk-In-Customer',
+    items:[{item_id:String(item),item_quantity:'1',item_price_total:'121',sale_inline_item_price:'121',tax:21,tax_type:'inclusive'}],
+  };
+  const repository = require('../src/repositories/sale.repository');
+  const create = repository.createSaleUnique;
+  repository.createSaleUnique = async function (...args) {
+    await create.apply(this,args);
+    throw new Error('injected loss of successful insert acknowledgement');
+  };
+  let result;
+  try {
+    result = await sales.processSale(structuredClone(payload),'','Add',context);
+  } finally { repository.createSaleUnique = create; }
+  const sale = await db.collection('sales').findOne({'items.item_id':String(item)});
+  assert.ok(sale);
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  assert.equal(result.status,true,JSON.stringify(result));
+  assert.equal(sale.register_posting.state,'posted');
+  const replay = await sales.processSale(structuredClone(payload),'','Add',context);
+  assert.equal(replay.status,true);
+  assert.equal(String(replay.data._id),String(sale._id));
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  assert.equal((await db.collection('cashregister').findOne({_id:register})).register_sales.filter(x=>String(x.sales_id)===String(sale._id)).length,1);
+});
