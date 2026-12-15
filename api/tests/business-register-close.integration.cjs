@@ -325,3 +325,19 @@ test('parallel initial cash counts do not create duplicate payment entries', asy
   assert.equal(doc.countedAmount.length,1);
   assert.ok([90,95].includes(doc.countedAmount[0].value));
 });
+
+test('close refuses a persisted sale with an unresolved register posting', async () => {
+  const f = await fixture();
+  const id = new ObjectId();
+  const doc = await db.collection('cashregister').findOne({_id:new ObjectId(f.sessionId)});
+  await db.collection('sales').insertOne({
+    _id:id, branch_id:doc.branch_id,license:doc.license,cashregister_id:f.sessionId,
+    register_posting:{state:'ready',entry:{register_amount:25}},
+  });
+  const result = await f.repository.registercloseUpdate({
+    cash_register_id:f.sessionId,lock_device_id:'till-a',
+  });
+  assert.equal(result.status,false);
+  assert.equal(result.statusCode,409);
+  assert.equal((await db.collection('cashregister').findOne({_id:doc._id})).register_status,'Opened');
+});

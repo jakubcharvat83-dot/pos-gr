@@ -282,6 +282,9 @@ const processSale = async (
     }
 
     const savedAnswer = async (saleId, saleNumber, duplicate = false) => {
+      if (duplicate && data.register_id && data.idempotencyKey) {
+        await require('./register-posting').finish(await BaseModel.getDb(), { branchId, licenseId }, saleId);
+      }
       if (data.create_customer_on_save === true)
         await require('./sale-customer').finish(
           await BaseModel.getDb(),
@@ -389,6 +392,8 @@ const processSale = async (
     if (id !== '') {
       existingSale = await salesRepository.getById(id);
       if (existingSale) {
+        if (existingSale.register_posting && existingSale.register_posting.state !== 'posted')
+          return { status: false, message: 'Prodej čeká na ověření zápisu do směny. Nejdříve dokončete obnovu.' };
         if (existingSale.payment_correction_pending)
           return { status: false, message: 'Finish the pending payment correction first.' };
         if (existingSale.extension_stock_operation)
@@ -1537,6 +1542,27 @@ const processSale = async (
         .some((round) => round.items.some((item) => item.remaining > 0));
     }
 
+    // Persist the exact intended register entry with a newly committed ordinary
+    // cash sale. Retry can finish the register write without replaying stock.
+    // Other payment/restaurant flows keep their existing handling.
+    const recoverRegister = id === '' && process === 'Add' && saleProcess === 'Add' &&
+      Boolean(data.idempotencyKey && data.register_id) && paymentStatus === 'Paid' &&
+      String(data.payment_mode).toLowerCase() === 'cash' && String(partialCheck) !== 'true' &&
+      String(data.wallet_check) !== 'true' && !extensionStock &&
+      !finalSaleData.source_invoice_id && !finalSaleData.table_number &&
+      !/^take[\s_-]*away$/i.test(finalSaleData.dine_type || '');
+    if (recoverRegister) {
+      finalSaleData.register_posting = {
+        state: 'stock_pending',
+        entry: {
+          date: mongo_date, register_amount: Number(finalSaleTotAmount),
+          register_discount: Number(sale_discount_amount), register_tax: Number(sale_tax_amount),
+          registerItems_return_total: 0, register_paymentmode: data.payment_mode,
+          multi_payment: data.multi_payment || [],
+        },
+      };
+    }
+
     let submissionDb = null;
     if (id === '' && data.idempotencyKey) {
       submissionDb = await BaseModel.getDb();
@@ -1975,7 +2001,11 @@ const processSale = async (
         multi_payment: data.multi_payment || [],
       };
 
-      if (id === '') {
+      if (recoverRegister) {
+        const db = await BaseModel.getDb();
+        await require('./register-posting').ready(db, { branchId, licenseId }, saleId);
+        await require('./register-posting').finish(db, { branchId, licenseId }, saleId);
+      } else if (id === '') {
         // ADD: push new register_sales entry
         await registerRepository.addSaleRegisterEntry({
           registerId: data.register_id,

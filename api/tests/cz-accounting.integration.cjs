@@ -109,3 +109,57 @@ test('checkout refuses a register from another branch before writing sale or sto
   assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,10);
   assert.equal((await db.collection('cashregister').findOne({_id:foreign})).register_sales,undefined);
 });
+
+test('retry completes a saved cash sale register posting without another stock deduction', async () => {
+  const item = new ObjectId();
+  await db.collection('items').insertOne({
+    _id:item, license:new ObjectId(context.licenseId), branch_id:new ObjectId(context.branchId),
+    name:'Recovery item', unit:'Pc', selling_price:121, company_price:0, available_quantity:10,
+    track_inventory:true, negative_stock:false, item_status:'active', status:1, tax:21, tax_type:'inclusive',
+  });
+  const payload = {
+    idempotencyKey:'cz-cash-recovery-test', date:new Date(), register_id:String(register),
+    payment_mode:'Cash', multi_payment:{Cash:121}, customer_name:'Walk-In-Customer',
+    items:[{item_id:String(item),item_quantity:'1',item_price_total:'121',sale_inline_item_price:'121',tax:21,tax_type:'inclusive'}],
+  };
+  const posting = require('../src/services/register-posting');
+  const finish = posting.finish;
+  posting.finish = async () => { throw new Error('injected interruption before register posting'); };
+  try {
+    assert.equal((await sales.processSale(structuredClone(payload),'','Add',context)).status,false);
+  } finally { posting.finish = finish; }
+  const sale = await db.collection('sales').findOne({'items.item_id':String(item)});
+  assert.ok(sale);
+  assert.equal(sale.register_posting.state,'ready');
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  const entryCount = async () => ((await db.collection('cashregister').findOne({_id:register})).register_sales || [])
+    .filter(row=>String(row.sales_id)===String(sale._id)).length;
+  assert.equal(await entryCount(),0);
+  for(let i=0;i<2;i++) {
+    const replay = await sales.processSale(structuredClone(payload),'','Add',context);
+    assert.equal(replay.status,true,JSON.stringify(replay));
+    assert.equal(String(replay.data._id),String(sale._id));
+  }
+  assert.equal(await entryCount(),1);
+  assert.equal((await db.collection('items').findOne({_id:item})).available_quantity,9);
+  assert.equal((await db.collection('sales').findOne({_id:sale._id})).register_posting.state,'posted');
+  assert.equal(await db.collection('sales').countDocuments({'items.item_id':String(item)}),1);
+});
+
+test('posting recovery is idempotent after lost final acknowledgement and refuses uncertain stock', async () => {
+  const posting = require('../src/services/register-posting');
+  const scope = {branchId:new ObjectId(context.branchId),licenseId:new ObjectId(context.licenseId)};
+  const sale = await db.collection('sales').findOne({'register_posting.state':'posted'});
+  assert.ok(sale);
+  const filter = {_id:sale._id};
+  const count = async () => (await db.collection('cashregister').findOne({_id:register})).register_sales
+    .filter(x=>String(x.sales_id)===String(sale._id)).length;
+  await db.collection('sales').updateOne(filter,{$set:{'register_posting.state':'ready'}});
+  await Promise.all([posting.finish(db,scope,sale._id),posting.finish(db,scope,sale._id)]);
+  assert.equal(await count(),1);
+  assert.equal((await db.collection('sales').findOne(filter)).register_posting.state,'posted');
+  await db.collection('sales').updateOne(filter,{$set:{'register_posting.state':'stock_pending'}});
+  await assert.rejects(posting.finish(db,scope,sale._id),{code:'register_posting_pending'});
+  assert.equal(await count(),1);
+  await db.collection('sales').updateOne(filter,{$set:{'register_posting.state':'posted'}});
+});

@@ -351,6 +351,7 @@ const saleSchema = new mongoose.Schema(
     seating_request_id: { type: String },
     idempotency_key: { type: String },
     submission_payload_hash: { type: String },
+    register_posting: { type: mongoose.Schema.Types.Mixed, default: undefined },
     extension_stock_operation: { type: String },
     extension_id: { type: String },
     seating_primary_id: { type: String },

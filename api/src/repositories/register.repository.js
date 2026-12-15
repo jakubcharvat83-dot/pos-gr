@@ -987,6 +987,14 @@ class RegisterRepository {
       if (session.payment_correction_locks?.length) {
         return { status: false, statusCode: 409, message: 'Finish the pending payment correction before closing this register.' };
       }
+      const pendingSale = await (await this.model.getCollection('sales')).findOne({
+        license: licenseToMatch, branch_id: branchIdToMatch,
+        cashregister_id: String(cashRegisterRowId),
+        'register_posting.state': { $in: ['stock_pending', 'ready'] },
+      }, { projection: { _id: 1, register_posting: 1 } });
+      if (pendingSale?.register_posting) {
+        return { status: false, statusCode: 409, message: 'Pokladna obsahuje nedokončený zápis prodeje. Dokončete obnovu před uzávěrkou.' };
+      }
       const expected = this._expectedCashAtClose(session);
       const countedEntry = (session.countedAmount || []).find(
         (c) => String(c.paymenttype || '').toLowerCase() === 'cash'
