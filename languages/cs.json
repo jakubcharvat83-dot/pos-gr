@@ -3714,7 +3714,7 @@
   "lang_salt_key": "Solný klíč",
   "lang_same_sku": "Stejný jako SKU",
   "lang_sample_data_choice": "Výběr vzorových dat",
-  "lang_sample_data_selected_it_will_install_in_th": "Vybraná ukázková data. Nainstaluje se na pozadí po Next.",
+  "lang_sample_data_selected_it_will_install_in_th": "Vybrána ukázková data. Načtou se na pozadí po kliknutí na Další.",
   "lang_sans_serif": "Sans-serif",
   "lang_satheesh": "satheesh",
   "lang_saturday": "sobota",
@@ -3978,7 +3978,7 @@
   "lang_start_a_table_order": "Zahájení pořadí tabulek",
   "lang_start_again_each_calendar_year": "Začněte znovu každý kalendářní rok",
   "lang_start_again_each_financial_year": "Začít znovu každý finanční rok",
-  "lang_start_clean": "Začněte čistit",
+  "lang_start_clean": "Začít bez ukázkových dat",
   "lang_start_with_a_name_we_ll_help_you_get_it_re": "Začněte jménem. Pomůžeme vám ji připravit k prodeji.",
   "lang_start_with_realistic_products_customers_an": "Začněte s realistickými produkty, zákazníky a ukázkovým prodejem. Vzorky můžete odebrat později, až budete připraveni na skutečnou fakturaci.",
   "lang_starter_shop_settings": "Nastavení startovacího obchodu",
@@ -5465,5 +5465,9 @@
   "lang_today": "Dnes",
   "lang_total_2": "· Celkem",
   "lang_units_sold": "Prodané jednotky",
-  "lang_website": "Webové stránky"
+  "lang_website": "Webové stránky",
+  "lang_intro_clean_catalogue": "Prázdný katalog. Ukázková data můžete přidat později v části Správa > Ukázková data.",
+  "lang_intro_step": "Krok {current} ze {total}",
+  "lang_intro_named_shop_ready": "{shop} – připraveno k prvnímu prodeji.",
+  "lang_intro_till_ready": "Vaše pokladna je připravena k prvnímu prodeji."
 }

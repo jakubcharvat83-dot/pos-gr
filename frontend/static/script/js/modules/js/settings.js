@@ -6611,8 +6611,8 @@ PosnicPro.features = {
         $('#feature_intro_demo_no').toggleClass('is-selected', wanted === false)
             .attr('aria-pressed', wanted === false ? 'true' : 'false');
         $('#feature_intro_demo_status').text(wanted === true
-            ? 'Sample data selected. It will install in the background after Next.'
-            : 'Clean catalogue selected. You can add sample data later under Manage > Demo Data.');
+            ? PosnicPro.i18n.t('lang_sample_data_selected_it_will_install_in_th', 'Sample data selected. It will install in the background after Next.')
+            : PosnicPro.i18n.t('lang_intro_clean_catalogue', 'Clean catalogue selected. You can add sample data later under Manage > Demo Data.'));
     },
 
     chooseDemoData: function (wanted) {
@@ -6663,7 +6663,8 @@ PosnicPro.features = {
             $(this).toggleClass('is-active', dot === index);
             $(this).toggleClass('is-done', dot < index);
         });
-        $('#feature_intro_step_label').text('Step ' + (index + 1) + ' of ' + steps.length);
+        $('#feature_intro_step_label').text(PosnicPro.i18n.t('lang_intro_step', 'Step {current} of {total}')
+            .replace('{current}', index + 1).replace('{total}', steps.length));
         $('#feature_intro_back').prop('hidden', index === 0).attr('hidden', index === 0 ? 'hidden' : null);
         $('#feature_intro_next').prop('hidden', index === steps.length - 1).attr('hidden', index === steps.length - 1 ? 'hidden' : null);
         $('#feature_intro_save, #feature_intro_tour')
@@ -6701,8 +6702,9 @@ PosnicPro.features = {
         var shop = PosnicPro.local.get('branchname');
         shop = (shop == null || shop === 'null' || shop === 'undefined') ? '' : $.trim(shop);
         $('#feature_intro_sub').text(shop
-            ? shop + ' is set up and ready to take its first sale.'
-            : 'Your till is set up and ready to take its first sale.');
+            ? PosnicPro.i18n.t('lang_intro_named_shop_ready', '{shop} is set up and ready to take its first sale.')
+                .replace('{shop}', function () { return shop; })
+            : PosnicPro.i18n.t('lang_intro_till_ready', 'Your till is set up and ready to take its first sale.'));
 
         /*
          * Two different true sentences, because this screen reaches two

@@ -8022,7 +8022,9 @@ PosnicPro.sales.itemsMenu = {
                     PosnicPro.sales.renderTilePages($('#item-lists'), tiles, { offset: offset, nextOffset: response.nextOffset,
                         load: function (next) { PosnicPro.sales.itemsMenu.onlineProductList(categoryId, next); } });
                 } else {
-                    app = "<div class='row'></div><div class='row'></div><div class='text-center text-dark'><p><lang class='lang_there_are_no_items_available'>There are no items available ...!!!</lang></p><a href='#/items/new'>Add New Item</a></div>";
+                    app = $("<div class='row'></div><div class='row'></div><div class='text-center text-dark'><p></p><a href='#/items/new'></a></div>");
+                    app.find('p').text(PosnicPro.i18n.t('lang_no_items', 'No items'));
+                    app.find('a').text(PosnicPro.i18n.t('lang_add_item', 'Add item'));
                     $('#item-lists').append(app);
                 }
                 $('span.number').number(true, 2);
